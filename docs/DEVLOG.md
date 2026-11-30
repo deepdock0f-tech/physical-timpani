@@ -8,6 +8,16 @@
 - 出来が良ければ公開も考える。公開できる状態を最初から保つ
 - 普段組み合わせる音源: Aaron Venture、Sample Modeling
 
+## 2026-11-30 支援のリンク（音・コードは変えていない）
+- 支援は BOOTH の支援用商品 https://deepdock.booth.pm/items/9258507（有料の少額。本体は GitHub で無料）。日本の個人は Stripe の寄付が使えず、PayPal は本名が出るため（持ち主と相談）
+- release/README.md の支援リンクを差し替え、.github/FUNDING.yml（custom）を追加。GitHub のリポジトリに「Sponsor」ボタンが出る
+
+## 2026-11-30 版ごとの変更点を1つのファイルに（音・コードは変えていない）
+- 持ち主「CHANGES_***.mdがずらっと並んでるの、これ、なんとかならんの？」→ CHANGES_v0.2.md〜v0.7.9.md（26 個）を CHANGELOG.md（新しい版が上）にまとめた。中身は見出しを1段下げただけで変えていない
+- CLAUDE.md・ROADMAP.md のルールを「CHANGELOG.md の先頭に版の節を足す」に
+- 持ち主「他の端末で試すときに、いちいちコンパイルするの大変なので、release作って」→ .github/workflows/release.yml。`v*` のタグ（例 v0.7.9）を push すると macOS（Apple Silicon）のランナーで itest → ビルド（ホームのパスを消す `--remap-path-prefix`）→ ad-hoc 署名 → zip（VST3 + install.command）→ Releases に添付。リリースの説明は CHANGELOG.md の該当の版。タグと plugin/Cargo.toml の版が違えば止まる。sound-v* のタグでは動かない
+- 同日、公開用の非公開リポジトリ deepdock0f-tech/physical-timpani への1回目の書き出しと push を持ち主が済ませた
+
 ## 2026-11-29 匿名での公開の準備（音・コードは変えていない。公開はまだしない）
 - 持ち主: 公開はしばらく自分で使って問題点を洗い出してから。今とは別の GitHub アカウントから匿名で公開する
 - 調べた結果と持ち主に決めてもらうことは release/PREP_REPORT_ja.md（公開用の書き出しからは除外）。本文で直す候補は2か所、履歴には本名が入るので公開用は1コミットで書き出す
@@ -372,7 +382,7 @@
 
 ## 2026-11-26 v0.5: Y2 を既定に（タグ sound-v0.5.0）
 - 持ち主（そのまま）: 「どっちもOK」（Y2 を既定にする、von Kármán のリアルタイム化に進む の両方）
-- 既定値は CHANGES_v0.5.md のとおり。dyn_render の既定の音が Y2 と同じ数値になることを確認。OUT_GAIN は mf の音量が v0.4.7 と同じになる 1.16
+- 既定値は CHANGELOG.md の v0.5 のとおり。dyn_render の既定の音が Y2 と同じ数値になることを確認。OUT_GAIN は mf の音量が v0.4.7 と同じになる 1.16
 - measure 範囲外 52 → 35（基準を保存し直した）。itest・cargo test 全 PASS。bench 37%（コア1本、前と同じ程度）
 - Hard / Soft / Wood は当てはめていない。新しいピックアップと速さの曲線で音が変わっているので、あとで録音（Wood はスティックの録音）に当てはめる
 

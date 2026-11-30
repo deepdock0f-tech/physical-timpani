@@ -11,7 +11,7 @@
 2. **PHYSICS.md** — 数式とコードの対応、全パラメータの分類（触ってよいか）、測定の定義、音色を変える手順（§9）。音に関わる作業の前に必読
 3. **ROADMAP.md** — これからの作業を優先順に、物理的な方針・確認方法・完了の条件つきで。持ち主との進め方（§3）
 4. 必要に応じて: docs/DEVLOG.md（決定の履歴。新しいものが上）、docs/DESIGN.md（v0.1 時点の設計、文献調査、方式の比較、計算負荷の見積もり）、
-   CHANGES_v0.2.md〜（版ごとの変更点）、PLUGIN_README.md（持ち主向けの使い方）
+   CHANGELOG.md（版ごとの変更点、新しい版が上）、PLUGIN_README.md（持ち主向けの使い方）
 
 最初のセッションでは ROADMAP.md §0（git の導入、基準の測定、参照録音の場所）から始める。
 
@@ -68,6 +68,6 @@
 - 文献は正規に入手したものだけを使う
 - オーディオスレッドではメモリ確保もロックもしない。重い準備は `activate()` で
 - JUCE（AGPLv3／商用）は使わない。依存を足すときはライセンスを確認する（GPL 系は避ける）
-- 作業の区切りごとに: docs/DEVLOG.md に日付の節を足し（新しいものを上）、CHANGES_vX.Y.md を書き、PHYSICS.md の表と ROADMAP.md の状況を更新する
+- 作業の区切りごとに: docs/DEVLOG.md に日付の節を足し（新しいものを上）、CHANGELOG.md の先頭に版の節を足し、PHYSICS.md の表と ROADMAP.md の状況を更新する
 - 操作仕様・パラメータ・既定値を変えたら、ユーザーマニュアル（docs/manual/manual.typ）も同じコミットで直し、PDF を作り直す（日本語 manual.typ と英語 manual_en.typ の両方。`typst compile docs/manual/manual.typ`、`typst compile docs/manual/manual_en.typ`）
 - 持ち主とは日本語で話す。結論から短く。推測は推測と書く

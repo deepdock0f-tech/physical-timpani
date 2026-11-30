@@ -1,0 +1,48 @@
+# Build the macOS VST3 and attach "Physical Timpani.zip" (bundle + install.command) to a GitHub Release.
+# Trigger: push a tag like v0.7.9 (the tag must match the plug-in version in plugin/Cargo.toml).
+# Tags like sound-v0.5 (sound versions) do not trigger it.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  macos:
+    runs-on: macos-15          # Apple Silicon (arm64). macos-14 was refused on 2026-11-30
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check tag against plug-in version
+        run: |
+          v=$(grep -m1 '^version' plugin/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME but plugin/Cargo.toml says $v"; exit 1; }
+      - name: Tests
+        run: cargo run --release --bin itest
+      - name: Build VST3
+        # strip local paths (home, cargo registry) from the binary
+        env:
+          RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/Users/runner=/build
+        run: cargo xtask bundle phys_timpani --release
+      - name: Sign (ad-hoc) and package
+        run: |
+          SRC="target/bundled/Physical Timpani.vst3"
+          codesign --force --deep -s - "$SRC"
+          PKG="dist/Physical Timpani"
+          mkdir -p "$PKG"
+          ditto "$SRC" "$PKG/Physical Timpani.vst3"
+          cp tools/install.command "$PKG/install.command"
+          chmod +x "$PKG/install.command"
+          (cd dist && ditto -c -k --keepParent "Physical Timpani" "Physical Timpani.zip")
+          if strings "$PKG/Physical Timpani.vst3/Contents/MacOS/Physical Timpani" | grep -q '/Users/runner'; then
+            echo "warning: runner paths left in the binary"; fi
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v h="## $GITHUB_REF_NAME" 'index($0,h)==1{f=1;next} f&&/^## v/{exit} f' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "dist/Physical Timpani.zip" --title "Physical Timpani $GITHUB_REF_NAME" --notes-file notes.md

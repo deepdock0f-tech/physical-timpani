@@ -6,8 +6,8 @@ A physically modelled timpani for macOS. No samples: every stroke is computed fr
 physics of the drumhead, the air in the kettle and the mallet.
 
 **Status:** beta. macOS on Apple Silicon, VST3 instrument, tested in REAPER.
-Free and open source (GPL-3.0, see [License](#license)). If it is useful to you, you can support it with a tip:
-<GitHub Sponsors / Ko-fi link>.
+Free and open source (GPL-3.0, see [License](#license)). If it is useful to you, you can support it
+with a small tip on [BOOTH](https://deepdock.booth.pm/items/9258507).
 
 ![Physical Timpani editor](docs/manual/gui_5drums.png)
 
@@ -101,5 +101,5 @@ This project is not affiliated with Steinberg, Apple or Cockos (REAPER).
 
 Bug reports and questions: [GitHub Issues](https://github.com/deepdock0f-tech/physical-timpani/issues). This is a one-person hobby project, so replies
 may take a while.
-Tips: <GitHub Sponsors / Ko-fi link>. Tips are a thank-you, not a purchase: they do not come
-with support or feature guarantees.
+Tips: [support item on BOOTH](https://deepdock.booth.pm/items/9258507). Buying it is a thank-you;
+the plug-in itself stays free here, and a tip does not come with support or feature guarantees.
