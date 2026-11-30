@@ -1,0 +1,112 @@
+
+== p (velocity 40/127), f11 114.85 Hz
+  metric                   synth          target range  
+  ratio (2,1)              1.504     1.477 ..     1.522  ok
+  ratio (3,1)              1.981     1.960 ..     1.984  ok
+  ratio (4,1)              2.443     2.414 ..     2.457  ok
+  ratio (5,1)              2.898     2.881 ..     2.908  ok
+  level (2,1) dB         -10.002    -0.011 ..    11.989  LOW
+  level (3,1) dB          -3.886   -23.909 ..   -10.757  HIGH
+  level (4,1) dB         -24.064   -33.604 ..   -21.604  ok
+  level (5,1) dB         -30.273   -33.892 ..   -21.892  ok
+  T60 (1,1) s              2.340     2.289 ..     4.487  ok
+  T60 (2,1) s              3.712     6.758 ..    13.245  LOW
+  T60 (3,1) s              3.837     5.488 ..    10.757  LOW
+  T60 (4,1) s              3.495     6.755 ..    13.240  LOW
+  env @0.15 s dB          -5.734    -8.285 ..    -2.285  ok
+  env @0.40 s dB          -9.071   -16.769 ..   -10.585  HIGH
+  attack >1k dB          -57.990   -62.008 ..   -50.008  ok
+  attack >3k dB          -60.997   -68.796 ..   -52.796  ok
+  attack centroid Hz     132.981    98.825 ..   167.015  ok
+  sustain centroid Hz    148.686   123.302 ..   208.380  ok
+  glide (1,1) cent         0.301           (no target)
+
+== mf (velocity 70/127), f11 114.85 Hz
+  metric                   synth          target range  
+  ratio (2,1)              1.504     1.506 ..     1.522  LOW
+  ratio (3,1)              1.981     1.967 ..     1.987  ok
+  ratio (4,1)              2.443     2.437 ..     2.453  ok
+  ratio (5,1)              2.898     2.912 ..     2.928  LOW
+  level (2,1) dB          -7.532    -0.007 ..    11.993  LOW
+  level (3,1) dB          -3.773   -23.977 ..   -11.977  HIGH
+  level (4,1) dB         -20.207   -36.918 ..   -24.918  HIGH
+  level (5,1) dB         -30.033   -30.774 ..   -18.774  ok
+  T60 (1,1) s              2.340     2.139 ..     4.193  ok
+  T60 (2,1) s              3.712     6.949 ..    13.619  LOW
+  T60 (3,1) s              3.837     5.008 ..     9.816  LOW
+  T60 (4,1) s              3.495     6.614 ..    12.963  LOW
+  env @0.15 s dB          -4.315    -8.454 ..    -2.454  ok
+  env @0.40 s dB          -9.816   -16.737 ..   -10.737  HIGH
+  attack >1k dB          -45.671   -52.870 ..   -40.870  ok
+  attack >3k dB          -62.343   -70.752 ..   -54.752  ok
+  attack centroid Hz     139.155   104.703 ..   176.947  ok
+  sustain centroid Hz    152.094   122.797 ..   207.527  ok
+  glide (1,1) cent         0.301           (no target)
+
+== f (velocity 90/127), f11 114.88 Hz
+  metric                   synth          target range  
+  ratio (2,1)              1.504     1.506 ..     1.522  LOW
+  ratio (3,1)              1.981     1.967 ..     1.987  ok
+  ratio (4,1)              2.443     2.436 ..     2.452  ok
+  ratio (5,1)              2.898     2.912 ..     2.928  LOW
+  level (2,1) dB          -3.746     0.213 ..    12.213  LOW
+  level (3,1) dB          -5.957   -22.165 ..   -10.165  HIGH
+  level (4,1) dB         -14.914   -34.899 ..   -22.899  HIGH
+  level (5,1) dB         -31.226   -27.880 ..   -15.880  LOW
+  T60 (1,1) s              2.339     2.070 ..     4.056  ok
+  T60 (2,1) s              3.712     6.978 ..    13.677  LOW
+  T60 (3,1) s              3.837     4.989 ..     9.778  LOW
+  T60 (4,1) s              3.495     7.245 ..    14.200  LOW
+  env @0.15 s dB          -4.882    -8.457 ..    -2.457  ok
+  env @0.40 s dB          -8.988   -15.932 ..    -9.932  HIGH
+  attack >1k dB          -25.246   -39.519 ..   -27.519  HIGH
+  attack >3k dB          -59.923   -67.290 ..   -51.290  ok
+  attack centroid Hz     157.478   115.333 ..   194.913  ok
+  sustain centroid Hz    153.176   124.057 ..   209.657  ok
+  glide (1,1) cent         3.313           (no target)
+
+== ff (velocity 110/127), f11 114.92 Hz
+  metric                   synth          target range  
+  ratio (2,1)              1.504     1.506 ..     1.522  LOW
+  ratio (3,1)              1.981     1.975 ..     1.994  ok
+  ratio (4,1)              2.443     2.439 ..     2.455  ok
+  ratio (5,1)              2.897     2.898 ..     2.927  LOW
+  level (2,1) dB          -2.829     0.651 ..    12.651  LOW
+  level (3,1) dB          -7.473   -20.152 ..    -8.152  HIGH
+  level (4,1) dB         -13.993   -30.759 ..   -18.582  HIGH
+  level (5,1) dB         -29.211   -25.236 ..   -13.236  LOW
+  T60 (1,1) s              2.339     1.913 ..     3.750  ok
+  T60 (2,1) s              3.713     6.883 ..    13.490  LOW
+  T60 (3,1) s              3.836     5.738 ..    11.247  LOW
+  T60 (4,1) s              3.494     8.214 ..    16.099  LOW
+  env @0.15 s dB          -5.420    -7.105 ..    -1.105  ok
+  env @0.40 s dB         -10.291   -12.627 ..    -6.627  ok
+  attack >1k dB          -21.254   -30.270 ..   -18.270  ok
+  attack >3k dB          -46.656   -55.180 ..   -39.180  ok
+  attack centroid Hz     168.192   144.222 ..   243.735  ok
+  sustain centroid Hz    152.472   126.890 ..   214.444  ok
+  glide (1,1) cent         7.220           (no target)
+
+== fff (velocity 120/127), f11 115.18 Hz
+  metric                   synth          target range  
+  ratio (2,1)              1.503     1.502 ..     1.518  ok
+  ratio (3,1)              1.979     1.977 ..     1.993  ok
+  ratio (4,1)              2.440     2.433 ..     2.449  ok
+  ratio (5,1)              2.895     2.881 ..     2.904  ok
+  level (2,1) dB          -1.464    -2.140 ..     9.860  ok
+  level (3,1) dB         -12.760   -20.792 ..    -8.792  ok
+  level (4,1) dB         -13.768   -24.608 ..   -12.608  ok
+  level (5,1) dB         -24.922   -29.979 ..   -17.979  ok
+  T60 (1,1) s              2.341     1.872 ..     3.668  ok
+  T60 (2,1) s              3.715     6.377 ..    12.500  LOW
+  T60 (3,1) s              3.835     4.345 ..     8.563  LOW
+  T60 (4,1) s              3.490     8.752 ..    17.153  LOW
+  env @0.15 s dB          -4.725    -4.880 ..     1.120  ok
+  env @0.40 s dB         -12.214   -10.090 ..    -4.090  LOW
+  attack >1k dB          -14.980   -17.075 ..    -5.075  ok
+  attack >3k dB          -27.140   -31.516 ..   -15.516  ok
+  attack centroid Hz     231.745   306.760 ..   518.424  LOW
+  sustain centroid Hz    154.735   125.462 ..   212.031  ok
+  glide (1,1) cent        34.324           (no target)
+
+40 metric(s) outside the target range. Targets: src/targets.rs (from reference recordings, numbers only).

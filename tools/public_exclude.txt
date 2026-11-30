@@ -1,0 +1,7 @@
+# Paths left out of the public export (tools/export_public.sh), one per line, relative to the repo root.
+# Japanese checklist for preparing the release (lists private details on purpose)
+release/PREP_REPORT_ja.md
+# Old v0.1 README (replaced by release/README.md)
+README.md
+# Japanese steps for moving the code to the public account (private notes)
+release/MIGRATE_ja.md
