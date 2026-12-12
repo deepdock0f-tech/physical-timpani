@@ -11,6 +11,12 @@ with a small tip on [BOOTH](https://deepdock.booth.pm/items/9258507).
 
 ![Physical Timpani editor](docs/manual/gui_5drums.png)
 
+### Demo: Nielsen, Symphony No. 4 "The Inextinguishable" – timpani duel
+
+[Nielsen Demo.mp3](https://github.com/user-attachments/files/36259744/Nielsen.Demo.mp3)
+
+Both timpani parts are played by Physical Timpani (no samples, no processing other than reverb).
+
 ## What it does
 
 - Modal synthesis of a timpani head: Bessel modes with air loading, the air spring of the kettle,
