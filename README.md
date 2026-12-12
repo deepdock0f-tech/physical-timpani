@@ -65,7 +65,7 @@ To build it yourself instead, see "Build from source" in INSTALL.md.
 | 64 | Damp: 63 or below stops the drum |
 
 All CC numbers can be changed in the plug-in. The full manual is in
-[docs/manual/manual_en.pdf](docs/manual/manual_en.pdf) (Japanese: `manual.pdf`).
+[docs/manual/manual_en.pdf](docs/manual/manual_en.pdf) (Japanese: [docs/manual/manua.pdf](docs/manual/manual.pdf)).
 
 ## Limitations
 
