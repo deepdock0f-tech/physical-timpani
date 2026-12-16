@@ -22,7 +22,8 @@ jobs:
       - name: Tests
         run: cargo run --release --bin itest
       - name: Build VST3
-        # strip local paths (home, cargo registry) from the binary
+        # strip local paths (home, cargo registry, repo folder) from the binary (the dylib install
+        # name is fixed in plugin/build.rs)
         env:
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/Users/runner=/build
         run: cargo xtask bundle phys_timpani --release
@@ -36,8 +37,8 @@ jobs:
           cp tools/install.command "$PKG/install.command"
           chmod +x "$PKG/install.command"
           (cd dist && ditto -c -k --keepParent "Physical Timpani" "Physical Timpani.zip")
-          if strings "$PKG/Physical Timpani.vst3/Contents/MacOS/Physical Timpani" | grep -q '/Users/runner'; then
-            echo "warning: runner paths left in the binary"; fi
+          if strings "$PKG/Physical Timpani.vst3/Contents/MacOS/Physical Timpani" | grep -E '/Users/|/work/'; then
+            echo "error: build paths left in the binary (shown above)"; exit 1; fi
       - name: Release notes from CHANGELOG.md
         run: |
           awk -v h="## $GITHUB_REF_NAME" 'index($0,h)==1{f=1;next} f&&/^## v/{exit} f' CHANGELOG.md > notes.md
