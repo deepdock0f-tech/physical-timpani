@@ -304,7 +304,7 @@ impl PhysTimpani {
 
 impl Plugin for PhysTimpani {
     const NAME: &'static str = "Physical Timpani";
-    const VENDOR: &'static str = "Physical Timpani";
+    const VENDOR: &'static str = "deepdock";
     const URL: &'static str = "https://github.com/deepdock0f-tech/physical-timpani";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
