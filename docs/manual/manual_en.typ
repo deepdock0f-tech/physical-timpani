@@ -59,7 +59,7 @@
 == About this instrument
 Physical Timpani makes its sound without any recordings (samples). It computes the physics of the drumhead, the air inside the kettle and the mallet.
 For every stroke it calculates the vibration of the head (many vibration modes), the contact between mallet and head, and the change of tension when the head is struck hard.
-A stroke therefore hits a head that may still be vibrating from the previous one, even at the same velocity (rolls come out of the same calculation).
+A stroke therefore hits a head that may still be vibrating from the previous one, even at the same velocity (rolls come out of the same calculation), which keeps down the "machine-gun effect" common in other instruments.
 
 - Sizes: five, 32, 29, 26, 23 and 20 inches
 - One plug-in plays a set of 1 to 5 drums (the same size may be used more than once)
@@ -72,7 +72,6 @@ A stroke therefore hits a head that may still be vibrating from the previous one
   [OS / CPU], [macOS, Apple Silicon],
   [Format], [VST3 instrument only (no AU, AAX or standalone)],
   [Host], [Tested with REAPER],
-  [Build], [Rust 1.88 or newer, Xcode command line tools],
 )
 
 == Conventions
@@ -83,75 +82,45 @@ A stroke therefore hits a head that may still be vibrating from the previous one
 // ---------------------------------------------------------------- 2
 = Installation <sec-install>
 
-== Automatic build and install
-+ Double-click `build_and_install.command` in the source folder in Finder.
-  If macOS refuses to open it ("developer cannot be verified"), open Terminal, type `zsh` and a space, drag the file into the window and press Enter.
+== Download
++ Open #link("https://github.com/deepdock0f-tech/physical-timpani/releases")[the Releases page on GitHub] (`github.com/deepdock0f-tech/physical-timpani/releases`).
++ From "Assets" of the top (latest) release, download `Physical Timpani.zip`.
++ Double-click the zip to unpack it. You get a folder `Physical Timpani` with `Physical Timpani.vst3` and `install.command` in it.
+
+The plug-in is for Apple Silicon Macs; it does not load on Intel Macs.
+
+== Install
++ Right-click (or Control-click) `install.command` in the unpacked folder and choose "Open". If a confirmation appears, press "Open" again.
 + A Terminal window opens and does the following:
-  - checks that Rust (`cargo`) is installed and updates it with `rustup update stable` if it is older than 1.88
-  - if the Xcode command line tools are missing, starts their installation and stops (run the file again afterwards)
-  - builds with `cargo xtask bundle phys_timpani --release` (the first build also downloads the dependencies and takes a while)
-  - copies the resulting `Physical Timpani.vst3` to `~/Library/Audio/Plug-Ins/VST3/` (replacing an older copy of the same plug-in) and gives it a local (ad-hoc) signature
-+ When it says it has finished, press any key to close the window.
-+ Restart REAPER (always restart it if it was running while the plug-in was replaced).
+  - removes the "downloaded from the internet" mark (quarantine attribute)
+  - copies `Physical Timpani.vst3` to `~/Library/Audio/Plug-Ins/VST3/` (an older copy of the same name is replaced)
+  - signs it (ad-hoc) on this Mac
++ When it says it has finished ("完了しました"), press any key to close it.
++ Restart REAPER (always restart it if it was running while you installed).
 
-If Rust is not installed, do steps 1 and 2 of the next section first.
+== If macOS blocks it
+The plug-in is not signed with an Apple Developer ID nor notarized, so macOS may refuse to open it.
 
-== Manual build
-+ Install the Xcode command line tools (skip if already installed)
+- If macOS says it cannot open the file or cannot verify the developer and offers no "Open", go to "System Settings → Privacy & Security", press "Open Anyway" near the bottom, and open `install.command` again.
+- If that does not work, open Terminal, type `zsh` and one space, drag `install.command` into the window and press Enter (you can always install this way).
   ```
-  xcode-select --install
+  zsh ~/Downloads/Physical\ Timpani/install.command    # what dragging produces
   ```
-+ Install Rust (the official installer; press Enter to accept the defaults)
+- If you copied the VST3 directly and macOS says it will move it to the Trash, install it again with `install.command`, or run the following in Terminal.
   ```
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-  source "$HOME/.cargo/env"
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Physical Timpani.vst3"
+  codesign --force --deep -s - ~/Library/Audio/Plug-Ins/VST3/"Physical Timpani.vst3"
   ```
-+ Go to the source folder and build
-  ```
-  cd ~/Projects/timpani        # where the source is
-  cargo xtask bundle phys_timpani --release
-  ```
-  On success you get `target/bundled/Physical Timpani.vst3`.
-+ Copy it to the VST3 folder
-  ```
-  mkdir -p ~/Library/Audio/Plug-Ins/VST3
-  cp -R "target/bundled/Physical Timpani.vst3" ~/Library/Audio/Plug-Ins/VST3/
-  ```
-
-== Installing on your other Macs (without building)
-Every run of `build_and_install.command` also makes `Physical Timpani.zip` in the `dist/` folder of the source folder.
-It holds an ad-hoc signed `Physical Timpani.vst3` and `install.command`. There is no Apple Developer ID signature,
-so this is for testing on your own Macs (anyone else would see the same warning on their Mac).
-+ Copy the zip to the other Mac (AirDrop, USB drive, cloud storage, ...) and double-click it to unpack it.
-+ Double-click `install.command` in the unpacked folder. It removes the "downloaded from the internet" mark (quarantine attribute),
-  copies the plug-in to `~/Library/Audio/Plug-Ins/VST3/` and signs it again on that Mac.
-+ Restart REAPER (and press "Re-scan" on a Mac where it is installed for the first time).
-
-If macOS refuses to open `install.command` itself ("cannot be opened", "developer cannot be verified"), open Terminal,
-type `zsh` followed by one space, drag `install.command` into the window and press Enter (you can always do it this way).
-```
-zsh ~/Downloads/Physical\ Timpani/install.command    # dragging gives a line like this
-```
-If you copied the VST3 directly (not the zip) and macOS says it will move it to the Trash because it cannot be verified,
-put `install.command` next to it and run it, or run in Terminal:
-```
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Physical Timpani.vst3"
-codesign --force --deep -s - ~/Library/Audio/Plug-Ins/VST3/"Physical Timpani.vst3"
-```
-The build is for Apple Silicon Macs; it does not load on Intel Macs.
 
 == Loading in REAPER
 + In "Options → Preferences → Plug-ins → VST", press "Re-scan" (only after a new installation).
 + Insert "Physical Timpani" (VST3, instrument) in a track's FX chain.
 + Arm the track for MIDI input, or place a MIDI item and play it.
 
-If the plug-in does not load, run the following in Terminal and re-scan (this re-signs your own build):
-```
-codesign --force --deep -s - ~/Library/Audio/Plug-Ins/VST3/"Physical Timpani.vst3"
-```
+If it is listed but does not load, run the `xattr` and `codesign` lines above and re-scan.
 
 == Updating and removing
-- *Update*: repeat the same steps with the new source and restart REAPER. Settings saved in your projects are loaded as before.
+- *Update*: download the zip of the new release, install it the same way and restart REAPER. Settings saved in your projects are loaded as before.
 - *Remove*: delete `~/Library/Audio/Plug-Ins/VST3/Physical Timpani.vst3`.
 
 // ---------------------------------------------------------------- 3
@@ -205,7 +174,7 @@ For controls that exist both as a parameter and as a CC (Position, Hand, Roll sp
   [Control], [Function],
   [Number], [Number of drums (1–5). Pressing it sets sizes, key ranges, pans and pedals to the default set for that number (@sec-multi)],
   [Mode], [Pedal (pitch from the pedal) or Simple (pitch from the note number) (@sec-pitch)],
-  [Layout], [How the drums stand. German (small drums on the player's left, i.e. on the right seen from the audience) or American (small drums on the player's right, i.e. on the left seen from the audience). Hover over a button to see this description],
+  [Layout], [How the drums stand. German (small drums on the player's left hand, at stage left) or American (small drums on the player's right hand, at stage right). Hover over a button to see this description],
   [Reset pans], [Puts every drum back at its layout position],
   [Reset pedals], [Sets every pedal to the semitone in the middle of its drum's range],
   [Size], [Drum size (32", 29", 26", 23", 20")],
@@ -356,9 +325,9 @@ With one drum, every strike key on every channel plays that drum.
 Each drum has one pedal ("Pedal" = drum 1, "Pedal 2" to "Pedal 5" = drums 2–5). Draw them as automation in the host, one per drum.
 
 == Layout and pan
-- "Layout" sets how the drums stand. German: the small drums on the player's left hand and the large ones on the right, so seen from the audience the small drums are on the right. American: the other way round, the large drums on the player's left as on a piano, so seen from the audience the small drums are on the left. The drums are placed in order of size, about 0.85 m apart.
+- "Layout" sets how the drums stand. German: the small drums on the player's left hand and the large ones on the right, so seen from the audience the small drums are on the right. American: the other way round, the large drums on the player's left as on a piano, so seen from the audience the small drums are on the left. The drums are placed in order of size on a half circle around the player (radius about 0.8 m), kettle next to kettle with a small gap. The outer drums curve round towards the player, so their side-to-side distance to the next drum is smaller than between the inner drums.
 - Each drum's "Pan" is an offset from that position (±3 m). "Reset pans" removes all offsets.
-- The stereo spread follows the angle at which the drums are seen from the listening position: the closer the Distance, the wider the difference between drums; the farther, the narrower ("close mic" counts as 1 m).
+- The stereo spread follows the angle at which the drums are seen from the listening position: the closer the Distance, the wider the difference between drums; the farther, the narrower ("close mic" counts as 1.3 m).
 - MIDI CC10 (pan) is not used. Set the position of the whole set with the track's pan in the host.
 - Sympathetic resonance between drums (an unstruck drum ringing along) is not computed.
 
@@ -472,7 +441,7 @@ Each drum computes many vibration modes of the head at every sample, so the plug
 = Limitations
 
 - macOS (Apple Silicon) VST3 only.
-- You build and install it yourself (@sec-install).
+- It is not signed with an Apple Developer ID nor notarized, so the first time you open it you have to get past macOS's check (@sec-install).
 - No long reverberation (Distance adds early reflections only). Use a reverb with it.
 - Sympathetic resonance between drums is not computed.
 - MIDI CC10 (pan) and CC7 (volume) are not used. Use the track's pan and volume.
@@ -482,7 +451,7 @@ Each drum computes many vibration modes of the head at every sample, so the plug
 
 #table(columns: (36%, 1fr),
   [Problem], [What to check],
-  [On another Mac, macOS says it will move the plug-in to the Trash], [Use `dist/Physical Timpani.zip` from the Mac that built it and install with `install.command` (Installation chapter, "Installing on your other Macs")],
+  [macOS says it cannot open the file, or will move the plug-in to the Trash], [Installation chapter, "If macOS blocks it"],
   [Not listed in REAPER], [Is `Physical Timpani.vst3` in `~/Library/Audio/Plug-Ins/VST3/`? Did you press "Re-scan"? If it does not load, run the `codesign` line (Installation chapter) and re-scan],
   [No sound], [Are you playing C2 (36) or higher (keys below C2 are keyswitches)? Is the track's MIDI input armed? Is CC64 at 63 or below (Damp)?],
   [The pedal display and the pitch heard differ], [A pedal value beyond the drum's limits plays the limit. Check whether the pedal display is red and move it inside the drum's range. Check for an old Pedal envelope left in REAPER],

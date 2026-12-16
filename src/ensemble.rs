@@ -182,13 +182,18 @@ pub struct Ensemble {
 }
 /// Where a drum stands across the stage for its pan (m; pan ±1 = ±3 m from the centre)
 pub const PAN_TO_X: f64 = 3.0;
-/// Centre-to-centre spacing of neighbouring drums in a set (m; a 26" is 0.66 m across plus room for the player). Estimate.
-pub const DRUM_SPACING: f64 = 0.85;
+/// The drums stand on an arc around the player (owner 2026-11-30: "通常、ティンパニは奏者を中心に半円状に並べる"):
+/// radius from the player to the drums' centres (m) and the gap between neighbouring kettles (m). Estimates (class D).
+pub const ARC_RADIUS: f64 = 0.8;
+pub const DRUM_GAP: f64 = 0.05;
+/// Kettle diameter of a size (m): the head plus the bowl's rim
+pub fn kettle_diameter(size_in: u32) -> f64 { size_in as f64 * 0.0254 + 0.05 }
 /// Distance used for the stereo angle of the close microphone (Distance 0) and the nearest one, m. Estimate (was 1 m;
 /// owner 2026-11-28 "パンの幅はその方向で少し縮めて").
-pub const CLOSE_ANGLE_D: f64 = 2.0;
+pub const CLOSE_ANGLE_D: f64 = 1.3; // 2026-11-30: 1.3 with the arc keeps the close-mic width of v0.7.4 (outer of 4 at 0.72)
 
-/// Default positions (pan units, −1 left .. +1 right, seen from the audience) of a set (owner 2026-11-27): German =
+/// Default positions (pan units, −1 left .. +1 right, seen from the audience) of a set (owner 2026-11-27, on an arc since
+/// 2026-11-30): German =
 /// the player's left hand on the small drums, which from the audience is the right; American = the other way round.
 /// Drums of the same size keep their slot order.
 pub fn layout_positions(sizes: &[u32], german: bool, out: &mut [f64]) {
@@ -196,8 +201,19 @@ pub fn layout_positions(sizes: &[u32], german: bool, out: &mut [f64]) {
     let mut order: [usize; MAX_DRUMS] = [0, 1, 2, 3, 4];
     let ord = &mut order[..n];
     ord.sort_by(|&a, &b| sizes[b].cmp(&sizes[a]).then(a.cmp(&b))); // large first
+    // on the arc, neighbours are (d_a + d_b)/2 + gap apart along it: angle step = that / ARC_RADIUS; the set is centred
+    // on the player's axis, and only the side-to-side position x = R sin φ is used (the owner: depth not needed). The
+    // outer drums turn towards the player, so they move less to the side than the inner ones (1–2 closer than 2–3)
+    // a set too long for a half circle at ARC_RADIUS (five drums) stands on a wider arc, at most 0.9·180° around
+    let mut s_len = [0.0f64; MAX_DRUMS];
+    for w in 1..n {
+        let step = (kettle_diameter(sizes[ord[w - 1]]) + kettle_diameter(sizes[ord[w]])) / 2.0 + DRUM_GAP;
+        s_len[w] = s_len[w - 1] + step;
+    }
+    let total = if n > 0 { s_len[n - 1] } else { 0.0 };
+    let radius = ARC_RADIUS.max(total / (0.9 * std::f64::consts::PI));
     for (rank, &k) in ord.iter().enumerate() {
-        let x = (rank as f64 - (n as f64 - 1.0) / 2.0) * DRUM_SPACING; // large drum at x < 0
+        let x = radius * ((s_len[rank] - total / 2.0) / radius).sin(); // large drum at x < 0
         out[k] = if german { x } else { -x } / PAN_TO_X;
     }
 }

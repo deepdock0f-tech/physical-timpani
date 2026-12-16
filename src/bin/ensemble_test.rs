@@ -94,7 +94,10 @@ fn main() {
     // the spread of the set narrows with distance
     let mut lay = [0.0; 4];
     layout_positions(&[32, 29, 26, 23], true, &mut lay);
-    check("German layout: 32\" leftmost, 23\" rightmost, evenly spaced", lay[0] < lay[1] && lay[1] < lay[2] && lay[2] < lay[3] && (lay[0] + lay[3]).abs() < 1e-9, format!("{lay:.2?}"));
+    check("German layout: 32\" leftmost, 23\" rightmost, centred", lay[0] < lay[1] && lay[1] < lay[2] && lay[2] < lay[3] && (lay[0] + lay[3]).abs() < 0.05, format!("{lay:.2?}"));
+    // on the arc (owner 2026-11-30): the outer pairs are closer side to side than the middle pair
+    check("arc layout: 1–2 and 3–4 closer than 2–3", (lay[1] - lay[0]) < (lay[2] - lay[1]) && (lay[3] - lay[2]) < (lay[2] - lay[1]),
+        format!("gaps {:.2} {:.2} {:.2} m", (lay[1] - lay[0]) * PAN_TO_X, (lay[2] - lay[1]) * PAN_TO_X, (lay[3] - lay[2]) * PAN_TO_X));
     let mut am = [0.0; 4]; layout_positions(&[32, 29, 26, 23], false, &mut am);
     check("American layout mirrors the German one", (0..4).all(|k| (am[k] + lay[k]).abs() < 1e-9), format!("{am:.2?}"));
     let (near, far) = (direct_pan(lay[3], 0.0), direct_pan(lay[3], 10.0));

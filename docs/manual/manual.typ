@@ -64,7 +64,7 @@
 == この音源について
 Physical Timpani は、録音（サンプル）を使わずに、膜・ケトルの中の空気・マレットの物理計算だけで音を作るティンパニ音源です。
 打つたびに、膜の振動（多数の振動モード）、マレットと膜の接触、強く打ったときの張力の変化などを計算します。
-そのため、同じ強さで続けて打っても、前の振動が残った膜を打つことになります（ロールの音もこの計算から出ます）。
+そのため、同じ強さで続けて打っても、前の振動が残った膜を打つことになり（ロールの音もこの計算から出ます）、一般的な音源にありがちな「マシンガン効果」が抑えられます。
 
 - サイズ: 32・29・26・23・20 インチの 5 種類
 - 1 つのプラグインで 1〜5 台のセットとして演奏できます（同じサイズを複数使うこともできます）
@@ -77,7 +77,6 @@ Physical Timpani は、録音（サンプル）を使わずに、膜・ケトル
   [OS / CPU], [macOS、Apple Silicon],
   [形式], [VST3 インストゥルメントのみ（AU・AAX・スタンドアロンはありません）],
   [DAW], [REAPER で動作を確認しています],
-  [ビルド], [Rust 1.88 以上、Xcode のコマンドラインツール],
 )
 
 == 表記について
@@ -88,75 +87,45 @@ Physical Timpani は、録音（サンプル）を使わずに、膜・ケトル
 // ---------------------------------------------------------------- 2
 = インストール <sec-install>
 
-== 自動でビルドしてインストールする
-+ ソースのフォルダにある `build_and_install.command` を Finder でダブルクリックします。
-  「開けません」「開発元を確認できない」と止められたら、ターミナルで `zsh` と空白を打ってからファイルをドラッグし、Enter を押します。
+== ダウンロード
++ #link("https://github.com/deepdock0f-tech/physical-timpani/releases")[GitHub の Releases のページ]（`github.com/deepdock0f-tech/physical-timpani/releases`）を開きます。
++ いちばん上（最新）の版の「Assets」から `Physical Timpani.zip` をダウンロードします。
++ ダウンロードした zip をダブルクリックして展開します。`Physical Timpani` というフォルダができ、中に `Physical Timpani.vst3` と `install.command` が入っています。
+
+Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
+
+== インストール
++ 展開したフォルダの `install.command` を右クリック（または Control キーを押しながらクリック）し、「開く」を選びます。確認の画面が出たら、もう一度「開く」を押します。
 + ターミナルが開き、次を順に行います。
-  - Rust（`cargo`）があるかを確かめ、1.88 より古ければ `rustup update stable` で更新
-  - Xcode のコマンドラインツールがなければインストールを促して終了（入れてからもう一度実行）
-  - `cargo xtask bundle phys_timpani --release` でビルド（初回は部品のダウンロードを含めて時間がかかります）
-  - できた `Physical Timpani.vst3` を `~/Library/Audio/Plug-Ins/VST3/` にコピー（同じ名前の古い版は置き換え）し、手元用の署名（ad-hoc）を付ける
+  - ダウンロードしたファイルに付く印（隔離属性）を外す
+  - `Physical Timpani.vst3` を `~/Library/Audio/Plug-Ins/VST3/` にコピーする（同じ名前の古い版は置き換え）
+  - その Mac で署名（ad-hoc）を付け直す
 + 「完了しました」と出たら、何かキーを押して閉じます。
 + REAPER を再起動します（起動中に入れ替えた場合は必ず再起動してください）。
 
-Rust が入っていない場合は、先に次の手順の 1・2 を行ってください。
+== 止められたとき
+この音源は Apple の開発者登録（Developer ID）と公証をしていないため、macOS が開くのを止めることがあります。
 
-== 手動で行う場合
-+ Xcode のコマンドラインツールを入れる（入っていれば不要）
+- 「開けません」「開発元を確認できません」と出て「開く」が選べないときは、「システム設定 → プライバシーとセキュリティ」の下の方に出る「このまま開く」を押してから、もう一度 `install.command` を開きます。
+- それでも開けないときは、ターミナルを開き、`zsh` と空白を1つ打ってから `install.command` をウィンドウにドラッグし、Enter を押します（毎回この方法でもかまいません）。
   ```
-  xcode-select --install
+  zsh ~/Downloads/Physical\ Timpani/install.command    # ドラッグするとこの形になる
   ```
-+ Rust を入れる（公式のインストーラー。質問には Enter で既定値を選ぶ）
+- VST3 を直接コピーして「確認できないためゴミ箱に入れます」と出る場合は、`install.command` で入れ直すか、ターミナルで次を実行します。
   ```
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-  source "$HOME/.cargo/env"
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Physical Timpani.vst3"
+  codesign --force --deep -s - ~/Library/Audio/Plug-Ins/VST3/"Physical Timpani.vst3"
   ```
-+ ソースのフォルダに移動してビルドする
-  ```
-  cd ~/Projects/timpani        # ソースを置いた場所
-  cargo xtask bundle phys_timpani --release
-  ```
-  成功すると `target/bundled/Physical Timpani.vst3` ができます。
-+ VST3 のフォルダにコピーする
-  ```
-  mkdir -p ~/Library/Audio/Plug-Ins/VST3
-  cp -R "target/bundled/Physical Timpani.vst3" ~/Library/Audio/Plug-Ins/VST3/
-  ```
-
-== 他の Mac に入れる（ビルドしない）
-`build_and_install.command` は、ビルドのたびにソースのフォルダの `dist/` に、他の Mac 用の `Physical Timpani.zip` を作ります。
-中身は署名（ad-hoc）済みの `Physical Timpani.vst3` と `install.command` です。Apple の開発者登録（Developer ID）はしていないので、
-これは自分の Mac で試すためのものです（他の人に配ると、相手の Mac で同じ警告が出ます）。
-+ zip を他の Mac にコピーし（AirDrop、USB、クラウドなど）、ダブルクリックで展開します。
-+ 展開したフォルダの `install.command` をダブルクリックします。インターネット由来の印（隔離属性）を外し、
-  `~/Library/Audio/Plug-Ins/VST3/` にコピーして、その Mac で署名を付け直します。
-+ REAPER を再起動します（初めて入れた Mac では「Re-scan」も）。
-
-`install.command` 自体が「開けません」「開発元を確認できません」と止められたときは、ターミナルを開き、
-`zsh` と空白を1つ打ってから `install.command` をウィンドウにドラッグし、Enter を押します（毎回これでもかまいません）。
-```
-zsh ~/Downloads/Physical\ Timpani/install.command    # ドラッグするとこの形になる
-```
-VST3 を zip にせず直接コピーして「確認できないためゴミ箱に入れます」と出る場合も、同じフォルダに `install.command` を置いて実行するか、
-ターミナルで次を実行します。
-```
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Physical Timpani.vst3"
-codesign --force --deep -s - ~/Library/Audio/Plug-Ins/VST3/"Physical Timpani.vst3"
-```
-Apple Silicon の Mac 用のビルドです。Intel の Mac では読み込めません。
 
 == REAPER で読み込む
 + 「Options → Preferences → Plug-ins → VST」で「Re-scan」を押します（新しく入れたときだけ）。
 + トラックの FX に「Physical Timpani」（VST3、インストゥルメント）を挿入します。
 + トラックの MIDI 入力を有効にするか、MIDI アイテムを置いて再生します。
 
-読み込めない場合は、ターミナルで次を実行してから再スキャンしてください（自分でビルドしたものに署名を付け直します）。
-```
-codesign --force --deep -s - ~/Library/Audio/Plug-Ins/VST3/"Physical Timpani.vst3"
-```
+一覧に出ても読み込めない場合は、上の `xattr` と `codesign` の2行を実行してから再スキャンしてください。
 
 == 更新と削除
-- *更新*: 新しいソースで同じ手順をもう一度行い、REAPER を再起動します。プロジェクトに保存した設定はそのまま読み込まれます。
+- *更新*: 新しい版の zip をダウンロードして同じ手順で入れ、REAPER を再起動します。プロジェクトに保存した設定はそのまま読み込まれます。
 - *削除*: `~/Library/Audio/Plug-Ins/VST3/Physical Timpani.vst3` を削除します。
 
 // ---------------------------------------------------------------- 3
@@ -210,7 +179,7 @@ codesign --force --deep -s - ~/Library/Audio/Plug-Ins/VST3/"Physical Timpani.vst
   [項目], [内容],
   [Number], [台数（1〜5）。押すと、サイズ・担当音域・パン・ペダルがその台数の初期の組み合わせになります（@sec-multi）],
   [Mode], [Pedal（ペダルで音程）と Simple（ノート番号で音程）（@sec-pitch）],
-  [Layout], [台の並べ方。German（奏者の左手側が小さい台。客席から見て右）と American（奏者の右手側が小さい台。客席から見て左）。ボタンにマウスを重ねると説明が出ます],
+  [Layout], [台の並べ方。German（奏者の左手側、舞台上手側が小さい台）と American（奏者の右手側、舞台下手側が小さい台）。ボタンにマウスを重ねると説明が出ます],
   [Reset pans], [全台のパンを並べ方の位置に戻す],
   [Reset pedals], [全台のペダルを、その台の音域の真ん中の半音に戻す],
   [Size], [台のサイズ（32"・29"・26"・23"・20"）],
@@ -361,9 +330,9 @@ Pedal モードでは、キーは台を選ぶだけで、音程はその台の�
 ペダルは台ごとに 1 つです（「Pedal」= 台 1、「Pedal 2」〜「Pedal 5」= 台 2〜5）。DAW のオートメーションで台ごとに描きます。
 
 == 並べ方とパン
-- 「Layout」で並べ方を選びます。German（ドイツ式）は奏者の左手側が小さい台、右手側が大きい台で、客席から見ると小さい台が右になります。American（アメリカ式）はその逆で、奏者の左手側が大きい台（ピアノと同じく左が低い）、客席から見ると小さい台が左です。台はサイズの順に、約 0.85 m おきに並ぶものとして位置を決めます。
+- 「Layout」で並べ方を選びます。German（ドイツ式）は奏者の左手側が小さい台、右手側が大きい台で、客席から見ると小さい台が右になります。American（アメリカ式）はその逆で、奏者の左手側が大きい台（ピアノと同じく左が低い）、客席から見ると小さい台が左です。台はサイズの順に、奏者を中心にした半円（半径約 0.8 m）の上に、釜どうしが少しすき間をあけて並ぶものとして位置を決めます。外側の台は奏者のほうへ回り込むので、隣との左右の差は内側の台どうしより小さくなります。
 - 台ごとの「Pan」は、その位置からのずれです（±3 m）。「Reset pans」で全台をずれなしに戻します。
-- 左右の広がりは、聴く位置から台を見込む角度で決まります。Distance が近いほど台どうしの左右差が大きく、遠いほど小さくなります（「close mic」のときは 1 m として扱います）。
+- 左右の広がりは、聴く位置から台を見込む角度で決まります。Distance が近いほど台どうしの左右差が大きく、遠いほど小さくなります（「close mic」のときは 1.3 m として扱います）。
 - MIDI の CC10（パン）は使っていません。セット全体の左右の位置は、DAW のトラックのパンで調整してください。
 - 台どうしの共鳴（叩いていない台が鳴ること）は、計算していません。
 
@@ -477,7 +446,7 @@ DAW の標準のパラメータ画面やオートメーションに出る名前�
 = 制限事項
 
 - 対応は macOS（Apple Silicon）の VST3 だけです。
-- 手元でビルドしてインストールします（@sec-install）。
+- Apple の開発者登録と公証をしていないため、初めて開くときに macOS の確認を通す必要があります（@sec-install）。
 - 長い残響は含みません（Distance で加わるのは初期反射だけです）。リバーブと組み合わせてください。
 - 台どうしの共鳴は計算していません。
 - MIDI の CC10（パン）・CC7（音量）は使いません。トラックのパンと音量で調整してください。
@@ -487,7 +456,7 @@ DAW の標準のパラメータ画面やオートメーションに出る名前�
 
 #table(columns: (auto, 1fr),
   [症状], [確かめること],
-  [他の Mac で「確認できないためゴミ箱に入れます」と出る], [ビルドした Mac の `dist/Physical Timpani.zip` を使い、`install.command` で入れる（インストールの章「他の Mac に入れる」）],
+  [「開けません」「確認できないためゴミ箱に入れます」と出る], [インストールの章の「止められたとき」],
   [REAPER の一覧に出ない], [`~/Library/Audio/Plug-Ins/VST3/` に `Physical Timpani.vst3` があるか。「Re-scan」を押したか。読み込めない場合は `codesign` の行（インストールの章）を実行して再スキャン],
   [音が出ない], [C2（36）以上のキーを弾いているか（C2 より下はキースイッチ）。トラックの MIDI 入力が有効か。CC64 が 63 以下（Damp）になっていないか],
   [ペダルの表示と鳴る音程が違う], [ペダルの値が台の限界の外にあると、限界の音程で鳴ります。画面のペダルの表示が赤くなっていないか確かめ、台の音域の中に動かす。REAPER に古い Pedal のエンベロープが残っていないか],
