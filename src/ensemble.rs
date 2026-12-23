@@ -13,12 +13,12 @@ use std::sync::Arc;
 #[derive(Clone, Copy)]
 struct Job { inst: *mut Instrument, s: Settings, l: *mut f32, r: *mut f32, n: usize }
 unsafe impl Send for Job {}
-struct Shared { gen: AtomicU64, done: AtomicUsize, quit: AtomicBool, jobs: std::cell::UnsafeCell<[Option<Job>; MAX_DRUMS]> }
+struct Shared { gen: [AtomicU64; MAX_DRUMS], done: AtomicUsize, quit: AtomicBool, jobs: std::cell::UnsafeCell<[Option<Job>; MAX_DRUMS]> }
 unsafe impl Sync for Shared {}
 
 /// Persistent worker threads, one per drum after the first (the audio thread renders drum 0 itself). They are created
-/// in `Ensemble::new` (outside the audio thread); per block the audio thread only writes the jobs, bumps a counter,
-/// wakes the workers and waits (spinning) for them. No allocation, no locks.
+/// in `Ensemble::new` (outside the audio thread); per block the audio thread only writes the jobs, bumps the counter of
+/// each worker it needs, wakes those and waits (spinning) for them. Workers without a job stay asleep. No allocation, no locks.
 /// Ask macOS to run this thread on a performance core with the highest non-real-time priority (QoS user-interactive);
 /// otherwise a worker may land on an efficiency core and finish its drum late.
 fn set_realtime_qos() {
@@ -38,7 +38,7 @@ const SPIN_BEFORE_PARK: u32 = 2_000;
 struct Pool { shared: Arc<Shared>, threads: Vec<std::thread::JoinHandle<()>> }
 impl Pool {
     fn new(workers: usize) -> Pool {
-        let shared = Arc::new(Shared { gen: AtomicU64::new(0), done: AtomicUsize::new(0), quit: AtomicBool::new(false), jobs: std::cell::UnsafeCell::new([None; MAX_DRUMS]) });
+        let shared = Arc::new(Shared { gen: std::array::from_fn(|_| AtomicU64::new(0)), done: AtomicUsize::new(0), quit: AtomicBool::new(false), jobs: std::cell::UnsafeCell::new([None; MAX_DRUMS]) });
         let threads = (0..workers).map(|w| {
             let sh = shared.clone();
             std::thread::Builder::new().name(format!("timpani-drum-{}", w + 1)).spawn(move || {
@@ -47,11 +47,11 @@ impl Pool {
                 loop {
                     // wait for the next block: spin briefly, then sleep until woken
                     let mut spins = 0u32;
-                    while sh.gen.load(Ordering::Acquire) == seen && !sh.quit.load(Ordering::Relaxed) {
+                    while sh.gen[w + 1].load(Ordering::Acquire) == seen && !sh.quit.load(Ordering::Relaxed) {
                         if spins < SPIN_BEFORE_PARK { std::hint::spin_loop(); spins += 1; } else { std::thread::park(); }
                     }
                     if sh.quit.load(Ordering::Relaxed) { return; }
-                    seen = sh.gen.load(Ordering::Acquire);
+                    seen = sh.gen[w + 1].load(Ordering::Acquire);
                     let job = unsafe { (*sh.jobs.get())[w + 1] };
                     if let Some(j) = job {
                         unsafe {
@@ -75,6 +75,9 @@ impl Drop for Pool {
 }
 
 pub const MAX_DRUMS: usize = 5;
+
+/// Samples of the reflections computed at a time
+const ER_BLOCK: usize = 32;
 
 /// Early reflections for the Distance control (owner 2026-11-27: with reverb alone a close drum only gets a longer tail).
 /// Image sources of a shoebox stage up to order 3: the drum and every mirrored copy of it in the floor, walls and ceiling
@@ -176,6 +179,7 @@ pub struct Ensemble {
     // er_buf[k] holds three delay lines (len each): the sound after 1, 2 and 3 bounces' scattering low-passes
     er_buf: Vec<Vec<f32>>, er_mask: usize, er_pos: usize, er_lp: Vec<[f32; 3]>, er_a: f32,
     er_taps: Vec<[(usize, f32, f32); 2 * room::MAX_IMAGES]>, er_n: Vec<usize>, er_key: Vec<(f64, f64)>, sr: f64,
+    er_tail: Vec<usize>, // samples drum k's reflections still have to run after the drum went to rest (0 = its delay lines are empty)
     er_energy: Vec<f64>, // Σ g² of drum k's reflections (one microphone), relative to the direct sound
     /// true = no early reflections (comparison only)
     pub er_off: bool,
@@ -238,7 +242,7 @@ impl Ensemble {
         Ensemble { inst, cfg, owner: [255; 128], buf_l: vec![vec![0.0; max_block]; n], buf_r: vec![vec![0.0; max_block]; n], pool: None,
             er_buf: vec![vec![0.0; 3 * len]; n], er_mask: len - 1, er_pos: 0, er_lp: vec![[0.0; 3]; n],
             er_a: (1.0 - (-2.0 * std::f64::consts::PI * room::SCATTER_HZ / sr).exp()) as f32, er_taps: vec![[(0, 0.0, 0.0); 2 * room::MAX_IMAGES]; n], er_n: vec![0; n],
-            er_key: vec![(f64::NAN, f64::NAN); n], sr, er_off: false, er_energy: vec![0.0; n] }
+            er_key: vec![(f64::NAN, f64::NAN); n], sr, er_off: false, er_tail: vec![0; n], er_energy: vec![0.0; n] }
     }
 
     /// Which drum a strike note goes to (owner 2026-11-27, "Pedalモードの時も、その横のLow/Highで指定した範囲だと特定のチャンネルに
@@ -284,7 +288,14 @@ impl Ensemble {
         for i in self.inst.iter_mut() { i.reset(); } self.owner = [255; 128];
         for b in self.er_buf.iter_mut() { for x in b.iter_mut() { *x = 0.0; } }
         for z in self.er_lp.iter_mut() { *z = [0.0; 3]; }
+        self.er_tail.fill(0);
     }
+
+    /// Nothing sounds and nothing is on its way: every drum at rest, every reflection gone, no event queued.
+    pub fn is_idle(&self) -> bool { self.inst.iter().all(|i| i.is_idle()) && self.er_tail.iter().all(|&t| t == 0) }
+    /// Samples of silence after which drum k's delay lines are empty: their full length, and 20 ms for the scattering
+    /// low-passes in front of them (three poles at 1500 Hz: e^−188 after 20 ms).
+    fn drain(&self) -> usize { self.er_mask + 1 + (0.02 * self.sr).ceil() as usize }
 
     /// Recompute drum k's reflection taps when its distance or pan changed (no allocation).
     fn update_taps(&mut self, k: usize, dist: f64, pan: f64) {
@@ -300,7 +311,7 @@ impl Ensemble {
             let m = room::images(pan * PAN_TO_X, dist, (side as f64 - 0.5) * room::MIC_SPACING, &mut im);
             for &(dt, g, order) in im[..m].iter() {
                 let d = (dt * self.sr).round() as usize;
-                if d == 0 || d > self.er_mask { continue; }
+                if d == 0 || d > self.er_mask - ER_BLOCK { continue; } // (the longest image path is some 0.18 s, the line at least 0.2 s)
                 // index into the delay line of this bounce count: (order − 1)·len + delay
                 let d = d + (order as usize - 1) * (self.er_mask + 1);
                 self.er_taps[k][c] = if side == 0 { (d, g as f32, 0.0) } else { (d, 0.0, g as f32) };
@@ -316,31 +327,41 @@ impl Ensemble {
     pub fn process(&mut self, s: &Settings, pedals: &[f64], pans: &[f64], out_l: &mut [f32], out_r: &mut [f32]) {
         let n = out_l.len().min(self.buf_l.first().map(|b| b.len()).unwrap_or(0));
         let nd = self.inst.len();
-        if let Some(pool) = self.pool.as_ref() {
+        // drums at rest only follow their settings (here, on this thread); the others are rendered
+        let mut busy = [0usize; MAX_DRUMS]; let mut nb = 0; let mut sounding = [false; MAX_DRUMS];
+        for k in 0..nd {
+            if !self.inst[k].may_sound() {
+                let mut sk = *s; sk.pedal_note = pedals.get(k).copied().unwrap_or(s.pedal_note);
+                self.inst[k].process(&sk, &mut self.buf_l[k][..n], &mut self.buf_r[k][..n]);
+            } else { busy[nb] = k; nb += 1; sounding[k] = true; }
+        }
+        if let (Some(pool), true) = (self.pool.as_ref(), nb > 1) {
             let sh = &pool.shared;
             unsafe {
                 let jobs = &mut *sh.jobs.get();
-                for k in 0..nd {
+                for (j, &k) in busy[..nb].iter().enumerate() {
                     let mut sk = *s; sk.pedal_note = pedals.get(k).copied().unwrap_or(s.pedal_note);
-                    jobs[k] = Some(Job { inst: &mut self.inst[k] as *mut _, s: sk, l: self.buf_l[k].as_mut_ptr(), r: self.buf_r[k].as_mut_ptr(), n });
+                    jobs[j] = Some(Job { inst: &mut self.inst[k] as *mut _, s: sk, l: self.buf_l[k].as_mut_ptr(), r: self.buf_r[k].as_mut_ptr(), n });
                 }
             }
             sh.done.store(0, Ordering::Release);
-            sh.gen.fetch_add(1, Ordering::AcqRel);
-            for t in &pool.threads { t.thread().unpark(); }
-            // drum 0 on this thread
+            for j in 1..nb { sh.gen[j].fetch_add(1, Ordering::AcqRel); pool.threads[j - 1].thread().unpark(); }
+            // the first job on this thread
             let j0 = unsafe { (*sh.jobs.get())[0].unwrap() };
             unsafe { (*j0.inst).process(&j0.s, std::slice::from_raw_parts_mut(j0.l, n), std::slice::from_raw_parts_mut(j0.r, n)); }
-            while sh.done.load(Ordering::Acquire) < nd - 1 { std::hint::spin_loop(); }
+            while sh.done.load(Ordering::Acquire) < nb - 1 { std::hint::spin_loop(); }
         } else {
-            for (k, i) in self.inst.iter_mut().enumerate() {
+            for &k in &busy[..nb] {
                 let mut sk = *s; sk.pedal_note = pedals.get(k).copied().unwrap_or(s.pedal_note);
-                i.process(&sk, &mut self.buf_l[k][..n], &mut self.buf_r[k][..n]);
+                self.inst[k].process(&sk, &mut self.buf_l[k][..n], &mut self.buf_r[k][..n]);
             }
         }
         for x in out_l.iter_mut() { *x = 0.0; } for x in out_r.iter_mut() { *x = 0.0; }
-        let mask = self.er_mask;
+        let (mask, drain) = (self.er_mask, self.drain());
         for k in 0..self.inst.len() {
+            if sounding[k] { self.er_tail[k] = drain; }
+            else if self.er_tail[k] == 0 { continue; } // the drum and its reflections are over: nothing to add
+            else { self.er_tail[k] = self.er_tail[k].saturating_sub(n); }
             // `pans[k]` is where the drum stands; the direct sound is panned by the angle it is seen at (constant power)
             let pan = pans.get(k).copied().unwrap_or(0.0).clamp(-1.0, 1.0);
             let th = (direct_pan(pan, s.distance_m) + 1.0) * std::f64::consts::FRAC_PI_4;
@@ -354,21 +375,33 @@ impl Ensemble {
             let nrm = norm;
             let len = mask + 1;
             if nt == 0 {
+                self.er_tail[k] = 0; // no reflections; update_taps empties the delay lines when they come back
                 for t in 0..n { let m = 0.5 * (self.buf_l[k][t] + self.buf_r[k][t]); out_l[t] += gl * m; out_r[t] += gr * m; }
                 continue;
             }
-            for t in 0..n {
-                let m = 0.5 * (self.buf_l[k][t] + self.buf_r[k][t]);
-                let p = (self.er_pos + t) & mask;
-                lp[0] += a * (m - lp[0]); lp[1] += a * (lp[0] - lp[1]); lp[2] += a * (lp[1] - lp[2]);
-                buf[p] = lp[0]; buf[len + p] = lp[1]; buf[2 * len + p] = lp[2];
-                let (mut l, mut r) = (gl * m, gr * m);
-                // tap d encodes (bounces − 1)·len + delay
-                for &(d, tl, tr) in taps[..nt].iter() {
-                    let (o, dd) = (d / len, d % len);
-                    let x = nrm * buf[o * len + ((p + len - dd) & mask)]; l += tl * x; r += tr * x;
+            // ER_BLOCK samples at a time: first the input into the delay lines, then tap by tap (consecutive samples, so SIMD).
+            // Every output sample adds its taps in the same order as one sample at a time would: bit-identical.
+            let mut at = 0;
+            while at < n {
+                let c = (n - at).min(ER_BLOCK); let p0 = self.er_pos + at;
+                let (mut l, mut r) = ([0f32; ER_BLOCK], [0f32; ER_BLOCK]);
+                for t in 0..c {
+                    let m = 0.5 * (self.buf_l[k][at + t] + self.buf_r[k][at + t]); let p = (p0 + t) & mask;
+                    lp[0] += a * (m - lp[0]); lp[1] += a * (lp[0] - lp[1]); lp[2] += a * (lp[1] - lp[2]);
+                    buf[p] = lp[0]; buf[len + p] = lp[1]; buf[2 * len + p] = lp[2];
+                    l[t] = gl * m; r[t] = gr * m;
                 }
-                out_l[t] += l; out_r[t] += r;
+                for &(d, tl, tr) in taps[..nt].iter() {
+                    // tap d encodes (bounces − 1)·len + delay; it feeds one side only
+                    let line = &buf[d / len * len..(d / len + 1) * len]; let from = (p0 + len - d % len) & mask;
+                    let (out, g) = if tl != 0.0 { (&mut l, tl) } else { (&mut r, tr) };
+                    if from + ER_BLOCK <= len {
+                        let src: &[f32; ER_BLOCK] = line[from..from + ER_BLOCK].try_into().unwrap();
+                        for t in 0..ER_BLOCK { out[t] += g * (nrm * src[t]); }
+                    } else { for t in 0..c { out[t] += g * (nrm * line[(from + t) & mask]); } }
+                }
+                for t in 0..c { out_l[at + t] += l[t]; out_r[at + t] += r[t]; }
+                at += c;
             }
         }
         self.er_pos = (self.er_pos + n) & mask;

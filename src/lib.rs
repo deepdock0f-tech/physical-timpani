@@ -9,6 +9,7 @@
 //! State is never reset by a strike: every strike only adds a mallet object.
 
 pub mod bessel;
+pub mod fast;
 pub mod wav;
 pub mod instrument;
 pub mod ensemble;
@@ -19,6 +20,7 @@ pub mod ritz;
 pub mod radiation_table;
 pub mod size_tables;
 
+use fast::{dot, dot3, exp_neg, exp_neg_small, sin_cos, Sums, Weights};
 use std::f64::consts::PI;
 
 pub const NR: usize = 512; // radial table resolution
@@ -335,6 +337,7 @@ struct MalletState {
     w_base: f64,
     gain: f64, // output scale of this stroke (Dynamic range): the contact is solved as if unscaled, the force on the head is × gain // head displacement under the mallet at the first contact sample (local stiffening acts on the indentation from there)
     max_force: f64,
+    force: f64, // of the last sample: where the contact solver starts
 }
 
 /// Hand = P contact points spread over a palm/finger area (rank-P implicit damper + spring).
@@ -363,8 +366,7 @@ pub struct Drum {
     m_cloth: Vec<f64>, // ΔM_i at amount 1
     g_cloth: Vec<f64>, // Δγ_i·M_i at amount 1 (N s/m equivalent)
     s_int: Vec<f64>,
-    gamma0: Vec<f64>,
-    radial: Vec<f64>,  // NR per mode
+    radial: Vec<f64>,  // [radius][mode], NR rows
     // state
     q: Vec<f64>, q1: Vec<f64>,
     a1: Vec<f64>, a2: Vec<f64>, b: Vec<f64>,
@@ -380,8 +382,6 @@ pub struct Drum {
     pick_edge: [Vec<f64>; 2], // their rim part (radiated from the rim: it does not die out with distance)
     stick_y: [[f64; 2]; 4], // stick bending modes (y^n, y^{n−1})
     wood_force: f64,
-    pump_idx: Vec<u32>, // the modes with pump_lowk2 ≠ 0 (the pump's energy sum runs over these only; capacity n, no allocation)
-    pump_lowk2: Vec<f64>, // k_i² for the modes below pump_j0 (their strain drives the pumping; the pumped ones must not feed back)
     hf_pump_start: usize, // first mode index that can be pumped (modes are not sorted by j, so 0 = check all) // (ω_i/ω_1k)^pump_beta · dt for the pumped modes, 0 for the others
     pub tension: f64,
     tension_target: f64,
@@ -429,13 +429,76 @@ pub struct Drum {
     trig_c: Vec<f64>, trig_s: Vec<f64>,
     c_nl_ref: f64, // E H / (2(1−ν²)) / (π a²), for the strain measure even when Berger is off
     low_modes: Vec<usize>, // j < 15: drivers of the strike component's level
+    // rest: nothing sounds, the whole state is zero and `tick` computes no modes until the next strike
+    resting: bool,
+    quiet_checks: u32,   // consecutive checks (every REST_CHECK samples) below REST_LEVEL
+    // play load (docs/DEVLOG.md 2026-12-23): the modes are sorted by j, so the sets below are prefixes
+    nact: usize,         // modes computed; the ones above have died away (check_modes) and are zero until the next strike
+    n_low: usize,        // modes with j < pump_j0 (drive the pump); 0 without a pump
+    i11: usize,
+    chans: usize,        // pickups computed: 1 when both are at the same place (pick_th), and the right is the left
+    pumping: bool,       // the pump did something in the last sample
+    cc: CoeffCache,
+    stick_c: [(f64, f64, f64); 4], // per stick mode: 2 r cos(w dt), r², dt²·amplitude (0 = not computed)
+    hand_g_stale: bool,  // hand.g is computed only while the hand is on the head
+    coeff_stale: bool,   // tension / cloth / distance moved during the rest: coefficients recomputed at the next strike
+}
+
+/// A drum goes to rest when everything it can still put out stays below this (full scale = 1): −200 dBFS.
+pub const REST_LEVEL: f64 = 1e-10;
+/// Samples between two looks at the mode amplitudes; longer than the sound path history (p_hist, 1024 samples), so two
+/// quiet looks in a row mean that nothing louder is still on its way to the microphone.
+const REST_CHECK: usize = 4096;
+/// Highest modes that have died away are left out in steps of MODE_STEP: those left out at one look together stay below
+/// −160 dBFS at the output and 0.1 nm on the head. Looked at every MODE_CHECK samples (over a whole decay the looks add up:
+/// at most −141 dBFS measured, docs/DEVLOG.md 2026-12-23).
+pub const MODE_LEVEL: f64 = 1e-8;
+pub const MODE_SWING: f64 = 1e-10;
+const MODE_STEP: usize = 16;
+const MODE_CHECK: usize = 256;
+/// Modes handled together in `tick`, so that their data stays in the first-level cache
+const TILE: usize = 256;
+
+/// Per-mode numbers of the coefficient update that do not depend on the tension (or only as a common factor), so that a
+/// moving pedal costs a few arithmetic operations per mode. All allocated in `Drum::new`.
+#[derive(Default)]
+struct CoeffCache {
+    cloth: f64,                  // the cloth amount the next five belong to (NaN = none yet)
+    mass: Vec<f64>, root: Vec<f64>, // M_i, k_i / √M_i (ω = √T · root)
+    f_pow: Vec<f64>, f_pow15: Vec<f64>, // (f in kHz at T = 1)^f_exp, ^1.5
+    g_cloth: Vec<f64>,           // loss per cloth amount
+    f_exp: f64,                  // exponent of the internal loss
+    table_at: usize, table: [Vec<f64>; 2], // radiation table columns around the pitch
+    dist: f64, near: Vec<f64>,   // near-field factor at this distance
+    ang: [Vec<f64>; 2],          // direction factor of the radiated part × sign of the moment
+    near_low: [f64; 2], n15: usize, // Σ pick_near² of the modes with j < 15, and their number
+    gamma: Vec<f64>, wd: Vec<f64>, rad: Vec<f64>, air: Vec<f64>, // scratch
+}
+impl CoeffCache {
+    fn new(d: &Drum) -> CoeffCache {
+        let nm = d.n_modes(); let z = || vec![0.0; nm];
+        let n15 = d.j.iter().take_while(|&&j| j < 15.0).count();
+        let ang = |ch: usize| -> Vec<f64> { let th = d.p.pick_th[ch]; (0..nm).map(|i| { let a = d.m[i] as f64 * th;
+            d.moment_sign[i] * if d.m[i] == 0 { 1.0 } else if d.is_sin[i] { a.sin() } else { a.cos() } }).collect() };
+        let low = |ch: usize| (0..n15).map(|i| d.pick_near[ch][i] * d.pick_near[ch][i]).sum::<f64>();
+        CoeffCache { cloth: f64::NAN, mass: z(), root: z(), f_pow: z(), f_pow15: z(), g_cloth: z(),
+            f_exp: if d.p.rad_loss { d.p.gamma_int_exp } else { 2.0 }, table_at: usize::MAX, table: [z(), z()], dist: f64::NAN, near: z(),
+            ang: [ang(0), ang(1)], near_low: [low(0), low(1)], n15, gamma: z(), wd: z(), rad: z(), air: z() }
+    }
+    fn set_mass(&mut self, d: &Drum) {
+        self.cloth = d.cloth;
+        for i in 0..d.n_modes() {
+            let m = d.mass(i); let r = d.k[i] / m.sqrt(); let f = r / (2.0 * PI * 1000.0);
+            self.mass[i] = m; self.root[i] = r; self.f_pow[i] = f.powf(self.f_exp); self.f_pow15[i] = f * f.sqrt(); self.g_cloth[i] = d.g_cloth[i] / (2.0 * m);
+        }
+    }
 }
 
 impl Drum {
     pub fn new(p: DrumParams, sr: f64) -> Drum {
         let a = p.radius;
         let mut m = vec![]; let mut n = vec![]; let mut is_sin = vec![]; let mut kk = vec![]; let mut jj = vec![];
-        let mut radial = vec![]; let mut m_air = vec![]; let mut s_int = vec![]; let mut gamma0 = vec![];
+        let mut radial = vec![]; let mut m_air = vec![]; let mut s_int = vec![];
         for mo in 0..=p.m_max {
             let zeros = bessel::zeros(mo, p.j_max);
             for (ni, &z) in zeros.iter().enumerate() {
@@ -456,7 +519,6 @@ impl Drum {
                     radial.extend_from_slice(&tab);
                     m_air.push(p.sigma * (1.0 + mu));
                     s_int.push(s);
-                    gamma0.push(0.0);
                 }
             }
         }
@@ -492,11 +554,23 @@ impl Drum {
                     for ri in 0..NR { let r = ri as f64 / (NR - 1) as f64; radial.push(norm * bessel::jn(mo, z * r)); }
                     m.push(mo as u32); n.push(nn as u32); is_sin.push(sn); kk.push(z / a); jj.push(z);
                     m_air.push(p.sigma * (1.0 + p.air_a * z.powf(-p.air_p)));
-                    s_int.push(0.0); gamma0.push(0.0); grp.push(g);
+                    s_int.push(0.0); grp.push(g);
                 }
             }
         }
         let nm = m.len();
+        // sort by j (stable: cos / sin pairs stay together). High modes die first, so the living ones are a prefix; the
+        // radial table is stored by radius, so that a strike reads two rows instead of one line per mode
+        {
+            let mut ord: Vec<usize> = (0..nm).collect();
+            ord.sort_by(|&a, &b| jj[a].partial_cmp(&jj[b]).unwrap());
+            fn pick<T: Copy>(v: &mut Vec<T>, ord: &[usize]) { *v = ord.iter().map(|&i| v[i]).collect(); }
+            pick(&mut m, &ord); pick(&mut n, &ord); pick(&mut is_sin, &ord); pick(&mut kk, &ord); pick(&mut jj, &ord);
+            pick(&mut m_air, &ord); pick(&mut s_int, &ord); pick(&mut grp, &ord);
+            let mut t = vec![0.0; nm * NR];
+            for (new, &old) in ord.iter().enumerate() { for ri in 0..NR { t[ri * nm + new] = radial[old * NR + ri]; } }
+            radial = t;
+        }
         let jj_copy = jj.clone();
         let m_top = m.iter().copied().max().unwrap_or(0) as usize;
         let n_m0 = (0..nm).filter(|&i| m[i] == 0).collect();
@@ -504,21 +578,21 @@ impl Drum {
         let dt = 1.0 / sr;
         let mut d = Drum {
             sr, dt, m, n, is_sin, k: kk, j: jj, m_air, m_cloth: vec![0.0; nm], g_cloth: vec![0.0; nm],
-            s_int, gamma0, radial,
+            s_int, radial,
             q: vec![0.0; nm], q1: vec![0.0; nm],
             a1: vec![0.0; nm], a2: vec![0.0; nm], b: vec![0.0; nm],
             k2: k2v, bk2: vec![0.0; nm], energy: 0.0,
-            pick: [vec![0.0; nm], vec![0.0; nm]], pick_qb: [vec![0.0; nm], vec![0.0; nm]], pick_q: [vec![0.0; nm], vec![0.0; nm]], has_pick_q: false, pump_w: vec![0.0; nm], pick_near: [vec![], vec![]], pick_edge: [vec![0.0; nm], vec![0.0; nm]], stick_y: [[0.0; 2]; 4], wood_force: 0.0, pump_lowk2: vec![0.0; nm], pump_idx: Vec::with_capacity(nm), hf_pump_start: 0,
+            pick: [vec![0.0; nm], vec![0.0; nm]], pick_qb: [vec![0.0; nm], vec![0.0; nm]], pick_q: [vec![0.0; nm], vec![0.0; nm]], has_pick_q: false, pump_w: vec![0.0; nm], pick_near: [vec![], vec![]], pick_edge: [vec![0.0; nm], vec![0.0; nm]], stick_y: [[0.0; 2]; 4], wood_force: 0.0, hf_pump_start: 0,
             tension: 0.0, tension_target: 0.0, tension_glide: 0.0,
             cloth: 0.0, cloth_target: 0.0,
             mallets: (0..MAX_MALLETS).map(|_| MalletState { active: false, t: MalletType::MEDIUM, y: 0.0, y_prev: 0.0,
-                delta_prev: 0.0, w: vec![0.0; nm], ring: vec![0.0; nm], v0: 0.0, v_intent: 0.0, g_w: 0.0, k3: 0.0, age: 0, contact_samples: 0, w_base: 0.0, gain: 1.0, max_force: 0.0 }).collect(),
+                delta_prev: 0.0, w: vec![0.0; nm], ring: vec![0.0; nm], v0: 0.0, v_intent: 0.0, g_w: 0.0, k3: 0.0, age: 0, contact_samples: 0, w_base: 0.0, gain: 1.0, max_force: 0.0, force: 0.0 }).collect(),
             strike_count: 0, coeff_dirty: true, out_gain: 1.0,
             hand: Hand { amount: 0.0, target: 0.0, rate: 0.0, c: 40.0, k: 600.0, psi: vec![[0.0; HAND_P]; nm], g: [[0.0; HAND_P]; HAND_P], w_prev: [0.0; HAND_P] },
             cav_k: p.rho_air * p.c_air * p.c_air / p.volume,
             dtn_lp: 0.0,
             nl_c: if p.nonlinear { p.e_mod * p.thickness / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a) } else { 0.0 },
-            n_m0, counter: 0, contact_log: vec![], contact_vrel: vec![], log_contacts: false, vk: None, ritz: None, gamma_rad: vec![0.0; nm], moment_sign: vec![1.0; nm], rad_out_norm: 1.0, grp_sqrt: grp.iter().map(|g| g.sqrt()).collect(), rng: 0x2545F4914F6CDD1D, last_slot: None, casc_env: 0.0, casc_lvl_max: 0.0, last_force: 0.0, prev_force: 0.0, p_hist: vec![0.0; 1024], p_pos: 0, patch_lvl: 1.0, patch_w: vec![0.0; nm], patch_on: false, vs_prev: 0.0, f_hist: vec![0.0; 1024], f_pos: 0, direct_delay: 0, direct_r: 1.0, casc_u: 0.0, casc_rng3: [0x9E3779B97F4A7C15, 0xD1B54A32D192ED03, 0x8CB92BA72F3D8DD7], casc_u3: [0.0; 3], casc_rep: [0; 3], casc_list: vec![], casc_lp: [(0.0, 1.0); 3], casc_t: 0, filt_cache: vec![], next_intent: None, next_gain: None, nl_inv_g2: 1.0, hf_start: n_full, trig_c: vec![0.0; m_top + 1], trig_s: vec![0.0; m_top + 1], low_modes: (0..nm).filter(|&i| jj_copy[i] < 15.0).collect(), c_nl_ref: p.e_mod * p.thickness / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * p.radius * p.radius), p,
+            n_m0, counter: 0, contact_log: vec![], contact_vrel: vec![], log_contacts: false, vk: None, ritz: None, gamma_rad: vec![0.0; nm], moment_sign: vec![1.0; nm], rad_out_norm: 1.0, grp_sqrt: grp.iter().map(|g| g.sqrt()).collect(), rng: 0x2545F4914F6CDD1D, last_slot: None, casc_env: 0.0, casc_lvl_max: 0.0, last_force: 0.0, prev_force: 0.0, p_hist: vec![0.0; 1024], p_pos: 0, patch_lvl: 1.0, patch_w: vec![0.0; nm], patch_on: false, vs_prev: 0.0, f_hist: vec![0.0; 1024], f_pos: 0, direct_delay: 0, direct_r: 1.0, casc_u: 0.0, casc_rng3: [0x9E3779B97F4A7C15, 0xD1B54A32D192ED03, 0x8CB92BA72F3D8DD7], casc_u3: [0.0; 3], casc_rep: [0; 3], casc_list: vec![], casc_lp: [(0.0, 1.0); 3], casc_t: 0, filt_cache: vec![], next_intent: None, next_gain: None, nl_inv_g2: 1.0, hf_start: n_full, trig_c: vec![0.0; m_top + 1], trig_s: vec![0.0; m_top + 1], low_modes: (0..nm).filter(|&i| jj_copy[i] < 15.0).collect(), resting: true, quiet_checks: 0, nact: nm, n_low: 0, i11: 0, chans: 2, pumping: false, cc: CoeffCache::default(), stick_c: [(0.0, 0.0, 0.0); 4], hand_g_stale: true, coeff_stale: false, c_nl_ref: p.e_mod * p.thickness / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * p.radius * p.radius), p,
         };
         if d.p.vk_x_max > 0.0 {
             let info = vk::ModeInfo { m: &d.m, is_sin: &d.is_sin, j: &d.j, radius: d.p.radius };
@@ -644,7 +718,7 @@ impl Drum {
         {
             // sign of each mode's net moment (for its radiated part), and the close pickups as they are now
             for i in 0..nm {
-                let tab = &d.radial[i * NR..(i + 1) * NR];
+                let tab: Vec<f64> = (0..NR).map(|k| d.radial[k * nm + i]).collect();
                 let mo: f64 = (0..NR).map(|k| { let r = k as f64 / (NR - 1) as f64; tab[k] * r.powi(d.m[i] as i32 + 1) }).sum();
                 d.moment_sign[i] = if mo < 0.0 { -1.0 } else { 1.0 };
             }
@@ -652,7 +726,7 @@ impl Drum {
         }
         if d.p.rad_output {
             for i in 0..nm {
-                let tab = &d.radial[i * NR..(i + 1) * NR];
+                let tab: Vec<f64> = (0..NR).map(|k| d.radial[k * nm + i]).collect();
                 let mo: f64 = (0..NR).map(|k| { let r = k as f64 / (NR - 1) as f64; tab[k] * r.powi(d.m[i] as i32 + 1) }).sum();
                 d.moment_sign[i] = if mo < 0.0 { -1.0 } else { 1.0 };
             }
@@ -689,6 +763,19 @@ impl Drum {
                 }
             }
         }
+        if d.p.patch_gain > 0.0 {
+            // the struck region: where the two hands land (r/a 0.75, θ = ±0.18), as one fixed patch of radius patch_r, so
+            // that the radiating weights do not switch from stroke to stroke (a switch was a one-sample click in rolls)
+            for i in 0..nm {
+                let w2 = 0.5 * (d.phi(i, 0.75, 0.18) + d.phi(i, 0.75, -0.18));
+                let df = if d.p.patch_r > 0.0 { disk_filter(d.k[i] * d.p.patch_r) } else { 1.0 };
+                d.patch_w[i] = w2 * df * d.grp_sqrt[i];
+            }
+        }
+        d.i11 = d.find_mode(1, 1);
+        d.chans = if d.p.pick_th[0] == d.p.pick_th[1] && !d.p.rad_output { 1 } else { 2 };
+        d.n_low = if d.p.pump_k > 0.0 { d.j.iter().take_while(|&&j| j < d.p.pump_j0).count() } else { 0 };
+        d.cc = CoeffCache::new(&d);
         let t0 = d.tension_for_pitch(110.0);
         d.tension = t0; d.tension_target = t0;
         d.update_coeffs();
@@ -716,8 +803,8 @@ impl Drum {
         let x = r.clamp(0.0, 1.0) * (NR - 1) as f64;
         let i0 = (x as usize).min(NR - 2);
         let fr = x - i0 as f64;
-        let tab = &self.radial[i * NR..(i + 1) * NR];
-        let rv = tab[i0] * (1.0 - fr) + tab[i0 + 1] * fr;
+        let nm = self.m.len();
+        let rv = self.radial[i0 * nm + i] * (1.0 - fr) + self.radial[(i0 + 1) * nm + i] * fr;
         let ang = self.m[i] as f64 * th;
         rv * if self.is_sin[i] { ang.sin() } else { ang.cos() }
     }
@@ -796,6 +883,10 @@ impl Drum {
 
     /// Start a strike. Never allocates: uses a free slot, or replaces the oldest mallet.
     pub fn strike(&mut self, s: Strike) {
+        if self.resting {
+            self.resting = false; self.quiet_checks = 0;
+        }
+        self.wake_modes();
         let nm = self.n_modes();
         let slot = match self.mallets.iter().position(|m| !m.active) {
             Some(i) => i,
@@ -817,9 +908,9 @@ impl Drum {
         let i0 = (x as usize).min(NR - 2);
         let fr = x - i0 as f64;
         let cache = self.filt_cache.iter().position(|c| c.0 == rc);
+        let (r0, r1) = (&self.radial[i0 * nm..(i0 + 1) * nm], &self.radial[(i0 + 1) * nm..(i0 + 2) * nm]);
         for i in 0..nm {
-            let tab = &self.radial[i * NR..(i + 1) * NR];
-            let rv = tab[i0] * (1.0 - fr) + tab[i0 + 1] * fr;
+            let rv = r0[i] * (1.0 - fr) + r1[i] * fr;
             let mm = self.m[i] as usize;
             let ph = rv * if self.is_sin[i] { self.trig_s[mm] } else { self.trig_c[mm] };
             match cache {
@@ -833,8 +924,8 @@ impl Drum {
         if rc < self.p.hf_min_rc {
             for i in self.hf_start..nm { w[i] = 0.0; ring[i] = 0.0; }
         }
-        let wh: f64 = w.iter().zip(&self.q).map(|(a, b)| a * b).sum();
-        let g_w: f64 = w.iter().zip(&self.b).map(|(w, b)| b * w * w).sum();
+        let wh = dot(&w, &self.q);
+        let g_w = dot3(&self.b, &w);
         let vi = self.next_intent.take().unwrap_or(s.velocity);
         let k3 = if self.p.local_k3_v_hi > self.p.local_k3_v_lo {
             let x = ((vi - self.p.local_k3_v_lo) / (self.p.local_k3_v_hi - self.p.local_k3_v_lo)).clamp(0.0, 1.0);
@@ -849,20 +940,11 @@ impl Drum {
         let y = wh - 2.0 * s.velocity * self.dt;
         self.mallets[slot] = MalletState {
             active: true, t: s.mallet, y, y_prev: y - s.velocity * self.dt, delta_prev: y - wh,
-            w, ring, v0: s.velocity, v_intent: vi, g_w, k3, age: 0, contact_samples: 0, w_base: 0.0, gain: gn, max_force: 0.0,
+            w, ring, v0: s.velocity, v_intent: vi, g_w, k3, age: 0, contact_samples: 0, w_base: 0.0, gain: gn, max_force: 0.0, force: 0.0,
         };
         self.strike_count += 1;
         self.last_slot = Some(slot);
         if self.p.patch_gain > 0.0 && !self.patch_on {
-            // the struck region: where the two hands land (r/a 0.75, θ = ±0.18), as one fixed patch of radius patch_r, so
-            // that the radiating weights do not switch from stroke to stroke (a switch was a one-sample click in rolls)
-            let nm = self.n_modes().min(self.patch_w.len());
-            for i in 0..nm {
-                let w2 = 0.5 * (self.phi(i, 0.75, 0.18) + self.phi(i, 0.75, -0.18));
-                let df = if self.p.patch_r > 0.0 { disk_filter(self.k[i] * self.p.patch_r) } else { 1.0 };
-                let gs = self.grp_sqrt[i];
-                self.patch_w[i] = w2 * df * gs;
-            }
             self.patch_on = true;
             self.vs_prev = (0..nm).map(|i| self.patch_w[i] * (self.q[i] - self.q1[i])).sum();
         }
@@ -888,7 +970,7 @@ impl Drum {
     pub fn displacement(&self, r: f64, th: f64) -> f64 { (0..self.n_modes()).map(|i| self.phi(i, r, th) * self.q[i]).sum() }
     /// Diagnostics: modal velocity (q^{n+1} − q^n) of mode i after the last tick, and its pickup weight on channel ch.
     pub fn mode_vel(&self, i: usize) -> f64 { self.q[i] - self.q1[i] }
-    pub fn pick_weight(&self, ch: usize, i: usize) -> f64 { self.pick[ch][i] }
+    pub fn pick_weight(&self, ch: usize, i: usize) -> f64 { self.pick[ch.min(self.chans - 1)][i] }
     /// The speed of the played dynamic for the next strike (before the left hand's weaker stroke and humanize). The
     /// strike component's velocity gate uses it, so alternating hands do not drop the ff–fff accent on every other note.
     pub fn set_strike_intent(&mut self, speed: f64) { self.next_intent = Some(speed); }
@@ -905,13 +987,86 @@ impl Drum {
         if let Some(rz) = self.ritz.as_mut() { rz.reset(); }
         self.casc_env = 0.0;
         self.stick_y = [[0.0; 2]; 4];
+        // what is still on its way through the air, and the values of the last sample
+        self.p_hist.fill(0.0); self.f_hist.fill(0.0);
+        self.vs_prev = 0.0; self.prev_force = 0.0; self.dtn_lp = 0.0; self.casc_u = 0.0; self.casc_u3 = [0.0; 3];
+        self.hand.w_prev = [0.0; HAND_P];
+        self.resting = true; self.quiet_checks = 0;
     }
-    /// Rough loudness proxy (sum of modal velocities squared) for silence detection.
-    pub fn is_quiet(&self) -> bool {
-        !self.mallets.iter().any(|m| m.active) && self.q.iter().zip(&self.q1).all(|(a, b)| (a - b).abs() < 1e-13)
+    /// Nothing sounds: `tick` returns exactly 0 and computes no modes until the next strike.
+    pub fn is_resting(&self) -> bool { self.resting }
+
+    /// Upper bound of what the drum can still put out (full scale = 1): the sum over the modes of amplitude × pickup
+    /// weight. The amplitude comes from q and q1 together, so it does not depend on where in its cycle a mode is.
+    fn output_bound(&self) -> f64 {
+        let g = self.sr * self.out_gain;
+        let patch = if self.p.patch_gain > 0.0 && self.patch_on { self.p.patch_gain * self.patch_lvl * g * self.sr / self.direct_r } else { 0.0 };
+        let mut sum = 0.0;
+        for i in 0..self.nact {
+            let Some((amp, wdt)) = self.amplitude(i) else { continue };
+            let c = self.chans - 1;
+            let mut p = self.pick[0][i].abs().max(self.pick[c][i].abs()) * wdt;
+            if self.has_pick_q { p += self.pick_q[0][i].abs().max(self.pick_q[c][i].abs()); }
+            sum += amp * (g * p + patch * self.patch_w[i].abs() * wdt * wdt);
+        }
+        // the stick's own ringing (decays in some 25 ms): its velocity is below 2·(|y| + |y1|)
+        sum + self.stick_y.iter().map(|y| 2.0 * (y[0].abs() + y[1].abs())).sum::<f64>() * self.p.stick_gain * g
+    }
+    /// Amplitude of mode i from q and q1 together (so independent of the moment in its cycle), and the largest |q − q1| per
+    /// unit amplitude; None for a mode left silent (compute_coeffs).
+    fn amplitude(&self, i: usize) -> Option<(f64, f64)> {
+        if self.a2[i] <= 0.0 { return None; }
+        let c = (self.a1[i] / (2.0 * self.a2[i].sqrt())).clamp(-1.0, 1.0); // cos(ω dt)
+        let s2 = (1.0 - c * c).max(1e-12);
+        let (q, q1) = (self.q[i], self.q1[i]);
+        Some((((q * q + q1 * q1 - 2.0 * q * q1 * c).max(0.0) / s2).sqrt(), (2.0 * (1.0 - c)).sqrt()))
+    }
+    /// Stop computing the highest modes once they have died away together: what all of them can still put out, near or far,
+    /// is below MODE_LEVEL and their swing below MODE_SWING. They stay zero until the next strike.
+    fn check_modes(&mut self) {
+        if self.pumping || self.p.casc_k > 0.0 || self.vk.is_some() || self.ritz.is_some() || self.hand.target > 0.0 || self.hand.amount > 0.0
+            || self.mallets.iter().any(|m| m.active) { return; }
+        let g = self.sr * self.out_gain;
+        let patch = if self.p.patch_gain > 0.0 && self.patch_on { self.p.patch_gain * g * self.sr / self.direct_r } else { 0.0 };
+        let (mut out, mut swing, mut n) = (0.0, 0.0, self.nact);
+        // the close pickups count too, so that moving nearer does not uncover a stopped mode
+        while n >= MODE_STEP {
+            for i in n - MODE_STEP..n {
+                let Some((amp, wdt)) = self.amplitude(i) else { continue };
+                let pk = (0..self.chans).fold(0.0f64, |a, ch| a.max(self.pick[ch][i].abs()).max(self.pick_near[ch][i].abs()));
+                let pq = (0..self.chans).fold(0.0f64, |a, ch| a.max(self.pick_qb[ch][i].abs())) * wdt;
+                out += amp * (g * (pk * wdt + pq) + patch * self.patch_w[i].abs() * wdt * wdt); swing += amp;
+            }
+            if !(out < MODE_LEVEL && swing < MODE_SWING) { break; }
+            n -= MODE_STEP;
+        }
+        self.q[n..self.nact].fill(0.0); self.q1[n..self.nact].fill(0.0);
+        self.nact = n;
+    }
+    fn check_rest(&mut self) {
+        if self.mallets.iter().any(|m| m.active) || self.output_bound() >= REST_LEVEL { self.quiet_checks = 0; return; }
+        self.quiet_checks += 1;
+        if self.quiet_checks >= 2 { self.silence(); }
+    }
+    /// `n` samples of rest: only what the player moves goes on (pedal, cloth and hand ramps, at the same rate as while
+    /// sounding), so that the next strike finds the drum exactly where it would have been. No allocation.
+    pub fn rest(&mut self, n: usize) {
+        debug_assert!(self.resting);
+        let mut k = 0;
+        while k < n {
+            if !self.coeff_dirty && self.hand.amount == self.hand.target { self.counter += n - k; return; }
+            if self.counter % self.p.block == 0 && self.coeff_dirty { self.advance_controls(); self.coeff_stale = true; }
+            self.counter += 1; k += 1;
+            let h = &mut self.hand;
+            if h.amount < h.target { h.amount = (h.amount + h.rate).min(h.target); }
+            else if h.amount > h.target { h.amount = (h.amount - h.rate).max(h.target); }
+        }
     }
 
-    fn update_coeffs(&mut self) {
+    fn update_coeffs(&mut self) { self.advance_controls(); self.compute_coeffs(); }
+
+    /// One control block of the pedal glide and the cloth smoothing.
+    fn advance_controls(&mut self) {
         // tension glide (exponential in tension), cloth smoothing
         if self.tension != self.tension_target {
             let l = (self.tension_target / self.tension).ln();
@@ -924,46 +1079,60 @@ impl Drum {
         self.cloth += (self.cloth_target - self.cloth) * 0.03;
         if (self.cloth_target - self.cloth).abs() < 1e-4 { self.cloth = self.cloth_target; }
         self.coeff_dirty = gliding || self.cloth != self.cloth_target;
+    }
+
+    /// Mode coefficients and pickup weights for the present tension, cloth and distance.
+    fn compute_coeffs(&mut self) {
+        let n = self.nact; // the modes at rest get theirs at the next strike
+        self.coeff_stale = n < self.n_modes();
         let dt = self.dt;
-        let mut hg = [[0.0; HAND_P]; HAND_P];
-        if self.p.rad_loss || self.p.rad_output { self.fill_gamma_rad(); }
-        let gr = std::mem::take(&mut self.gamma_rad);
-        self.pump_idx.clear();
-        for i in 0..self.n_modes() {
-            let mass = self.mass(i);
-            let w2 = self.tension * self.k[i] * self.k[i] / mass;
-            let w = w2.sqrt();
-            let f_hz = w / (2.0 * PI);
-            let mut g = if self.p.rad_loss {
-                self.p.s_rad * gr[i] + self.p.gamma_int + self.p.gamma_int_f2 * (f_hz / 1000.0).powf(self.p.gamma_int_exp)
-                    + if self.m[i] == 0 && self.p.rad_keep_m0 { self.p.gamma_m0 } else { 0.0 }
+        let mut cc = std::mem::take(&mut self.cc);
+        if cc.cloth != self.cloth { cc.set_mass(self); }
+        if self.p.rad_loss || self.p.rad_output || self.p.distance > 0.0 { self.fill_gamma_rad(&mut cc, n); }
+        let t = self.tension; let sq_t = t.sqrt();
+        {
+            // γ_i: radiation table + internal loss (or the old law), + the cloth; f^e = T^(e/2) · (f at T = 1)^e
+            let (g, gr, fp, gc) = (&mut cc.gamma[..n], &self.gamma_rad[..n], &cc.f_pow[..n], &cc.g_cloth[..n]);
+            let (cl, tp) = (self.cloth, t.powf(0.5 * cc.f_exp));
+            if self.p.rad_loss {
+                let (sr, gi, gf) = (self.p.s_rad, self.p.gamma_int, self.p.gamma_int_f2);
+                for i in 0..n { g[i] = sr * gr[i] + gi + gf * tp * fp[i] + cl * gc[i]; }
+                if self.p.rad_keep_m0 { for &i in &self.n_m0 { if i < n { g[i] += self.p.gamma_m0; } } }
             } else {
-                self.p.gamma_base + self.p.gamma_f2 * (f_hz / 1000.0).powi(2) + if self.m[i] == 0 { self.p.gamma_m0 } else { 0.0 }
-            };
-            g += self.cloth * self.g_cloth[i] / (2.0 * mass);
-            self.gamma0[i] = g;
-            let wd = (w2 - g * g).max(1e-6).sqrt();
-            let r = (-g * dt).exp();
-            if wd * dt > 1.7 {
-                // too close to the Nyquist frequency for the explicit tension-modulation term (unstable at high pitch:
-                // (ω dt)²(1 + ΔT/T) must stay well below 4); such modes (> 0.27 sr, 13 kHz at 48 kHz) are left silent
-                self.a1[i] = 0.0; self.a2[i] = 0.0; self.b[i] = 0.0; self.bk2[i] = 0.0; self.q[i] = 0.0; self.q1[i] = 0.0;
-                if self.has_pick_q { for ch in 0..2 { self.pick_q[ch][i] = 0.0; } }
-                continue;
+                for i in 0..n { g[i] = self.p.gamma_base + self.p.gamma_f2 * tp * fp[i] + cl * gc[i]; }
+                for &i in &self.n_m0 { if i < n { g[i] += self.p.gamma_m0; } }
             }
-            self.a1[i] = 2.0 * r * (wd * dt).cos();
-            self.a2[i] = r * r;
-            self.b[i] = r * dt * (wd * dt).sin() / (wd * mass);
-            self.bk2[i] = self.b[i] * self.k2[i];
-            if self.has_pick_q { for ch in 0..2 { self.pick_q[ch][i] = self.pick_qb[ch][i] * wd * dt; } }
-            self.pump_lowk2[i] = if self.j[i] < self.p.pump_j0 { self.k2[i] } else { 0.0 };
-            if self.pump_lowk2[i] != 0.0 && self.pump_idx.len() < self.pump_idx.capacity() { self.pump_idx.push(i as u32); }
-            self.pump_w[i] = if self.p.pump_k > 0.0 && self.j[i] >= self.p.pump_j0 { (wd / (2.0 * PI * 1000.0)).powf(self.p.pump_beta) * dt } else { 0.0 };
-            let ps = &self.hand.psi[i];
-            for p in 0..HAND_P { for q in 0..HAND_P { hg[p][q] += self.b[i] * ps[p] * ps[q]; } }
         }
-        self.hand.g = hg;
-        for ms in self.mallets.iter_mut() { ms.g_w = ms.w.iter().zip(&self.b).map(|(w, b)| b * w * w).sum(); }
+        let mut wd_max = 0.0f64;
+        {
+            let (root, mass, g, wd) = (&cc.root[..n], &cc.mass[..n], &cc.gamma[..n], &mut cc.wd[..n]);
+            let (a1, a2, b, bk2, k2) = (&mut self.a1[..n], &mut self.a2[..n], &mut self.b[..n], &mut self.bk2[..n], &self.k2[..n]);
+            for i in 0..n {
+                let w = sq_t * root[i]; wd[i] = (w * w - g[i] * g[i]).max(1e-6).sqrt();
+                let r = exp_neg_small((g[i] * dt).min(0.25)); // γ < 12 000 /s
+                let (sn, cs) = sin_cos(wd[i] * dt);
+                a1[i] = 2.0 * r * cs; a2[i] = r * r;
+                b[i] = r * dt * sn / (wd[i] * mass[i]); bk2[i] = b[i] * k2[i];
+            }
+            for &w in wd.iter() { wd_max = wd_max.max(w); }
+            if self.has_pick_q { for ch in 0..self.chans { let (pq, qb) = (&mut self.pick_q[ch][..n], &self.pick_qb[ch][..n]); for i in 0..n { pq[i] = qb[i] * wd[i] * dt; } } }
+            if self.p.pump_k > 0.0 {
+                let lo = self.n_low.min(n); let pw = &mut self.pump_w[..n];
+                if self.p.pump_beta == 0.5 { for i in lo..n { pw[i] = (wd[i] * (1.0 / (2.0 * PI * 1000.0))).sqrt() * dt; } }
+                else { for i in lo..n { pw[i] = (wd[i] / (2.0 * PI * 1000.0)).powf(self.p.pump_beta) * dt; } }
+            }
+        }
+        if wd_max * dt > 1.7 {
+            // too close to the Nyquist frequency for the explicit tension-modulation term (unstable at high pitch:
+            // (ω dt)²(1 + ΔT/T) must stay well below 4); such modes (> 0.27 sr, 13 kHz at 48 kHz) are left silent
+            for i in 0..n { if cc.wd[i] * dt > 1.7 {
+                self.a1[i] = 0.0; self.a2[i] = 0.0; self.b[i] = 0.0; self.bk2[i] = 0.0; self.q[i] = 0.0; self.q1[i] = 0.0;
+                for ch in 0..2 { self.pick_q[ch][i] = 0.0; }
+            } }
+        }
+        self.hand_g_stale = true;
+        if self.hand.target > 0.0 || self.hand.amount > 0.0 { self.hand_coupling(); }
+        for ms in self.mallets.iter_mut().filter(|m| m.active) { ms.g_w = dot3(&self.b, &ms.w); }
         if self.p.casc_band_smooth {
             for b in 0..3 {
                 let i = self.casc_rep[b];
@@ -975,8 +1144,8 @@ impl Drum {
             }
         }
         if self.p.rad_output {
-            for i in 0..self.n_modes() {
-                let mag = self.rad_out_norm * self.moment_sign[i] * (2.0 * gr[i] * self.mass(i)).sqrt();
+            for i in 0..n {
+                let mag = self.rad_out_norm * self.moment_sign[i] * (2.0 * self.gamma_rad[i] * self.mass(i)).sqrt();
                 let mf = self.m[i] as f64;
                 for (ch, th) in [(0usize, 0.9f64), (1usize, 2.3f64)] {
                     let ang = if self.m[i] == 0 { 1.0 } else if self.is_sin[i] { (mf * th).sin() } else { (mf * th).cos() };
@@ -987,33 +1156,57 @@ impl Drum {
         self.patch_lvl = 1.0;
         if self.p.distance > 0.0 && !self.p.rad_output {
             let d0 = self.p.mic_z.max(0.01); let dist = self.p.distance.max(d0);
-            let i11 = self.find_mode(1, 1); let k11 = self.k[i11];
             let lvl = if self.p.distance_level { d0 / dist } else { 1.0 };
             self.patch_lvl = lvl; // the struck patch's sound falls with distance too
-            for ch in 0..2 {
-                let th = self.p.pick_th[ch];
-                let ang = |m: u32, sin: bool| if m == 0 { 1.0 } else if sin { (m as f64 * th).sin() } else { (m as f64 * th).cos() };
+            if cc.dist != dist {
+                cc.dist = dist; let k11 = self.k[self.i11];
+                for (e, &k) in cc.near.iter_mut().zip(&self.k) { *e = (-(k - k11).max(0.0) * (dist - d0)).exp(); }
+            }
+            {
+                // radiated amplitude of mode i ∝ √(2 γ_rad M); absorption of the air 10^(−0.005 (f/1k)^1.5 · dist/20)
+                let (rad, air) = (&mut cc.rad[..n], &mut cc.air[..n]);
+                let (gr, mass, f15) = (&self.gamma_rad[..n], &cc.mass[..n], &cc.f_pow15[..n]);
+                let ab = 0.005 * std::f64::consts::LN_10 * dist / 20.0 * t.powf(0.75);
+                for i in 0..n { rad[i] = (2.0 * gr[i] * mass[i]).sqrt(); air[i] = exp_neg((ab * f15[i]).min(8.0)) * lvl; }
+            }
+            for ch in 0..self.chans {
                 // the radiated set is scaled to the same total weight of the low modes (j < 15) as the close pickups, so that
                 // moving away changes the sound, not the loudness (the 1/d fall is the separate distance_level)
-                let (mut sn, mut sf) = (0.0, 0.0);
-                for i in 0..self.n_modes() { if self.j[i] < 15.0 {
-                    let f = self.moment_sign[i] * (2.0 * gr[i] * self.mass(i)).sqrt() * ang(self.m[i], self.is_sin[i]);
-                    sn += self.pick_near[ch][i] * self.pick_near[ch][i]; sf += f * f; } }
-                let norm = if sf > 1e-30 { (sn / sf).sqrt() } else { 0.0 };
-                let _ = i11;
-                for i in 0..self.n_modes() {
-                    let far = norm * self.moment_sign[i] * (2.0 * gr[i] * self.mass(i)).sqrt() * ang(self.m[i], self.is_sin[i]);
-                    let e = (-(self.k[i] - k11).max(0.0) * (dist - d0)).exp();
-                    let f_hz = (self.tension * self.k[i] * self.k[i] / self.mass(i)).sqrt() / (2.0 * PI);
-                    let air = 10f64.powf(-0.005 * (f_hz / 1000.0).powf(1.5) * dist / 20.0);
-                    let (near, edge) = (self.pick_near[ch][i] - self.pick_edge[ch][i], self.pick_edge[ch][i]);
-                    self.pick[ch][i] = (near * e + far * (1.0 - e) + edge) * air * lvl;
-                    // the arc's quadrature part of the rim term (edge_arc) is rim sound too: same air and 1/d
-                    if self.has_pick_q { self.pick_q[ch][i] *= air * lvl; }
+                // (ang already holds the sign of the mode's moment)
+                let low = cc.n15.min(n); let ang = &cc.ang[ch];
+                let sf: f64 = (0..low).map(|i| { let f = cc.rad[i] * ang[i]; f * f }).sum();
+                let norm = if sf > 1e-30 { (cc.near_low[ch] / sf).sqrt() } else { 0.0 };
+                let (pk, pn, pe, ang) = (&mut self.pick[ch][..n], &self.pick_near[ch][..n], &self.pick_edge[ch][..n], &ang[..n]);
+                let (rad, air, near) = (&cc.rad[..n], &cc.air[..n], &cc.near[..n]);
+                for i in 0..n {
+                    let far = norm * rad[i] * ang[i];
+                    pk[i] = ((pn[i] - pe[i]) * near[i] + far * (1.0 - near[i]) + pe[i]) * air[i];
                 }
+                // the arc's quadrature part of the rim term (edge_arc) is rim sound too: same air and 1/d
+                if self.has_pick_q { let pq = &mut self.pick_q[ch][..n]; for i in 0..n { pq[i] *= air[i]; } }
             }
         }
-        self.gamma_rad = gr;
+        for m in 0..4 {
+            // the stick's bending modes (stick_gain)
+            const RATIO: [f64; 4] = [1.0, 2.756, 5.404, 8.933];
+            const AMP: [f64; 4] = [1.0, 0.7, 0.5, 0.35];
+            let w = 2.0 * PI * self.p.stick_f1 * RATIO[m];
+            let r = (-w / (2.0 * self.p.stick_q) * dt).exp();
+            self.stick_c[m] = if w * dt > 1.5 { (0.0, 0.0, 0.0) } else { (2.0 * r * (w * dt).cos(), r * r, dt * dt * AMP[m]) };
+        }
+        self.cc = cc;
+    }
+
+    /// Σ_i b_i ψ_ip ψ_iq of the hand's contact points
+    fn hand_coupling(&mut self) {
+        let mut g = [[0.0; HAND_P]; HAND_P];
+        for (ps, &b) in self.hand.psi[..self.nact].iter().zip(&self.b) { for p in 0..HAND_P { let bp = b * ps[p]; for q in 0..HAND_P { g[p][q] += bp * ps[q]; } } }
+        self.hand.g = g; self.hand_g_stale = false;
+    }
+    /// Every mode is computed again (a strike or the hand reaches them all).
+    fn wake_modes(&mut self) {
+        self.nact = self.n_modes();
+        if self.coeff_stale { self.compute_coeffs(); }
     }
     /// Listener distance (m), 0 = the close microphone; `level`: the level falls as 1/d (else only the sound changes).
     /// Takes effect with the next coefficient update (no allocation).
@@ -1026,42 +1219,42 @@ impl Drum {
 
     /// γ_rad of every mode at the current pitch: table lookup in (m, n), linear interpolation in log f11.
     /// Modes beyond the table: m > RAD_M_MAX → 0 (negligible radiation); n > RAD_N_MAX → value at RAD_N_MAX.
-    fn fill_gamma_rad(&mut self) {
-        use radiation_table::*;
-        let i11 = self.find_mode(1, 1);
+    fn fill_gamma_rad(&mut self, cc: &mut CoeffCache, n: usize) {
+        use {radiation_table::*, size_tables::*};
+        let i11 = self.i11;
         let f11 = (self.tension * self.k[i11] * self.k[i11] / self.m_air[i11]).sqrt() / (2.0 * PI);
-        if self.p.size_in != 26 {
-            if let Some(sz) = size_tables::SIZES_IN.iter().position(|&s| s == self.p.size_in) {
-                use size_tables::*;
-                let tf = &SZ_F11[sz]; let lf = f11.ln(); let np = tf.len();
-                let mut k = 0; while k + 2 < np && tf[k + 1].ln() < lf { k += 1; }
-                let t = ((lf - tf[k].ln()) / (tf[k + 1].ln() - tf[k].ln())).clamp(0.0, 1.0);
-                for i in 0..self.n_modes() {
-                    let (m, n) = (self.m[i] as usize, (self.n[i] as usize).min(SZ_N_MAX));
-                    self.gamma_rad[i] = if m > SZ_M_MAX { 0.0 } else { SZ_GAMMA_RAD[sz][k][m][n - 1] * (1.0 - t) + SZ_GAMMA_RAD[sz][k + 1][m][n - 1] * t };
-                }
-                return;
+        let size = if self.p.size_in != 26 { size_tables::SIZES_IN.iter().position(|&s| s == self.p.size_in) } else { None };
+        let tf: &[f64] = match size { Some(sz) => &SZ_F11[sz], None => &RAD_F11 };
+        let lf = f11.ln(); let np = tf.len();
+        let mut k = 0; while k + 2 < np && tf[k + 1].ln() < lf { k += 1; }
+        let t = ((lf - tf[k].ln()) / (tf[k + 1].ln() - tf[k].ln())).clamp(0.0, 1.0);
+        if cc.table_at != k {
+            // the two columns of the table around this pitch, for every mode
+            cc.table_at = k;
+            for i in 0..self.n_modes() {
+                let m = self.m[i] as usize;
+                let at = |k: usize| match size {
+                    Some(sz) => if m > SZ_M_MAX { 0.0 } else { SZ_GAMMA_RAD[sz][k][m][(self.n[i] as usize).min(SZ_N_MAX) - 1] },
+                    None => if m > RAD_M_MAX { 0.0 } else { GAMMA_RAD[k][m][(self.n[i] as usize).min(RAD_N_MAX) - 1] },
+                };
+                cc.table[0][i] = at(k); cc.table[1][i] = at(k + 1);
             }
         }
-        let lf = f11.ln();
-        let np = RAD_F11.len();
-        let mut k = 0; while k + 2 < np && RAD_F11[k + 1].ln() < lf { k += 1; }
-        let t = ((lf - RAD_F11[k].ln()) / (RAD_F11[k + 1].ln() - RAD_F11[k].ln())).clamp(0.0, 1.0);
-        for i in 0..self.n_modes() {
-            let (m, n) = (self.m[i] as usize, (self.n[i] as usize).min(RAD_N_MAX));
-            self.gamma_rad[i] = if m > RAD_M_MAX { 0.0 } else { GAMMA_RAD[k][m][n - 1] * (1.0 - t) + GAMMA_RAD[k + 1][m][n - 1] * t };
-        }
+        let (g, g0, g1) = (&mut self.gamma_rad[..n], &cc.table[0][..n], &cc.table[1][..n]);
+        for i in 0..n { g[i] = g0[i] * (1.0 - t) + g1[i] * t; }
     }
 
     /// Advance one sample; returns stereo output (membrane velocity at two pickups, arbitrary units)
     #[inline]
     pub fn tick(&mut self) -> (f64, f64) {
+        if self.resting { self.rest(1); return (0.0, 0.0); }
         if self.counter % self.p.block == 0 && self.coeff_dirty { self.update_coeffs(); }
         self.counter += 1;
-        let nm = self.n_modes();
+        if self.nact < self.n_modes() && self.hand.target > 0.0 { self.wake_modes(); }
+        let nm = self.nact; // the modes above have died away (all of them after a strike)
         let dt = self.dt;
 
-        // 1) fused resonator update with explicit Berger tension force (energy from previous sample):
+        // 1) resonator update with explicit Berger tension force (energy from previous sample):
         //    q^{n+1} = a1 q − a2 q^{n−1} − b k² ΔT q,   ΔT = C_nl Σ k² q²
         // the nonlinear terms follow the head's swing as the stroke made it, not as Dynamic range scaled it
         let e_nl = if self.p.berger_j_max > 0.0 {
@@ -1072,20 +1265,32 @@ impl Drum {
         let dtn = if self.p.berger_tau_s > 0.0 {
             self.dtn_lp += (dtn_now - self.dtn_lp) * (1.0 - (-dt / self.p.berger_tau_s).exp()); self.dtn_lp
         } else { dtn_now };
-        {
-            let (q, q1, a1, a2, bk2) = (&mut self.q[..nm], &mut self.q1[..nm], &self.a1[..nm], &self.a2[..nm], &self.bk2[..nm]);
-            for i in 0..nm {
-                let qi = q[i];
-                let qn = a1[i] * qi - a2[i] * q1[i] - bk2[i] * dtn * qi;
-                q1[i] = qi;
-                q[i] = qn; // q now holds q^{n+1}(free), q1 holds q^n
-            }
-        }
-        // 2) kettle air spring (rank-1 over axisymmetric modes), uses q^n
+        // 2) kettle air spring (rank-1 over axisymmetric modes), from q^n
         let mut dv = 0.0;
-        for &i in &self.n_m0 { dv += self.s_int[i] * self.q1[i]; }
+        for &i in &self.n_m0 { if i >= nm { break; } dv += self.s_int[i] * self.q[i]; }
         let p_cav = self.cav_k * dv;
-        for &i in &self.n_m0 { self.q[i] -= self.b[i] * p_cav * self.s_int[i]; }
+        // the hand reaches every mode
+        let hand = self.hand.target > 0.0 || self.hand.amount > 0.0;
+        // Nothing touches the head: one pass, tile by tile, does the update and the sums of the output. Otherwise the forces
+        // (3–5) come between them.
+        let free = !hand && self.p.casc_k <= 0.0 && self.vk.is_none() && self.ritz.is_none() && !self.mallets.iter().any(|m| m.active);
+        let (mut low, mut high) = (Sums::default(), Sums::default()); // modes below / above pump_j0
+        let mut m0 = 0; let mut at = 0;
+        while at < nm {
+            let to = (at + TILE).min(nm);
+            {
+                let (q, q1, a1, a2, bk2) = (&mut self.q[at..to], &mut self.q1[at..to], &self.a1[at..to], &self.a2[at..to], &self.bk2[at..to]);
+                for i in 0..to - at {
+                    let qi = q[i];
+                    let qn = a1[i] * qi - a2[i] * q1[i] - bk2[i] * dtn * qi;
+                    q1[i] = qi;
+                    q[i] = qn; // q now holds q^{n+1}(free), q1 holds q^n
+                }
+            }
+            while m0 < self.n_m0.len() && self.n_m0[m0] < to { let i = self.n_m0[m0]; self.q[i] -= self.b[i] * p_cav * self.s_int[i]; m0 += 1; }
+            if free { self.add_sums(at, to, &mut low, &mut high); }
+            at = to;
+        }
         // 2b) PSEUDO strike component (casc_k): smooth in level, white in time, through the membrane's modes
         if self.p.casc_k > 0.0 {
             if let Some(sl) = self.last_slot {
@@ -1170,13 +1375,16 @@ impl Drum {
         //     δ^{n+1} = δ_free − C·F,  C = dt²/m + Σ b_i w_i²,  F = max(0, k δ^α (1 + λ δ̇)),  δ̇ = (δ^{n+1} − δ^n)/dt
         self.last_force = 0.0; self.wood_force = 0.0;
         for ms in self.mallets.iter_mut().filter(|m| m.active) {
-            let wfree: f64 = ms.w.iter().zip(&self.q).map(|(a, b)| a * b).sum::<f64>() / ms.gain;
+            let wfree: f64 = dot(&ms.w, &self.q) / ms.gain;
             let yfree = 2.0 * ms.y - ms.y_prev;
             let dfree = yfree - wfree;
             let mut force = 0.0;
             let g = ms.g_w;
             if dfree > 0.0 {
                 let c = dt * dt / ms.t.mass + g;
+                if ms.t.core_d <= 0.0 && self.p.hc_eps <= 0.0 {
+                    force = fast::contact_force(dfree, c, ms.t.k_c, ms.t.alpha, ms.t.lambda, ms.delta_prev, dt, ms.force);
+                } else {
                 let t = ms.t; let dprev = ms.delta_prev; let hc_eps = self.p.hc_eps;
                 let phi = |f: f64| { let d = dfree - c * f; if d <= 0.0 { 0.0 } else {
                     let core = if t.core_d > 0.0 && d > t.core_d { t.core_k * (d - t.core_d).powf(t.core_alpha) } else { 0.0 };
@@ -1188,7 +1396,9 @@ impl Drum {
                 let (mut lo, mut hi) = (0.0, dfree / c);
                 for _ in 0..48 { let mid = 0.5 * (lo + hi); if mid - phi(mid) < 0.0 { lo = mid } else { hi = mid } }
                 force = 0.5 * (lo + hi);
+                }
             }
+            ms.force = force;
             let delta = dfree - (dt * dt / ms.t.mass + if force > 0.0 { g } else { 0.0 }) * force;
             ms.y_prev = ms.y; ms.y = yfree - dt * dt * force / ms.t.mass;
             let dprev_old = ms.delta_prev;
@@ -1215,7 +1425,8 @@ impl Drum {
                     let (q, b, w, ring) = (&mut self.q[..nm], &self.b[..nm], &ms.w[..nm], &ms.ring[..nm]);
                     for i in 0..nm { q[i] += b[i] * (w[i] * fnet + ring[i] * fz); }
                 } else {
-                    for i in 0..nm { self.q[i] += self.b[i] * ms.w[i] * fnet; }
+                    let (q, b, w) = (&mut self.q[..nm], &self.b[..nm], &ms.w[..nm]);
+                    for i in 0..nm { q[i] += b[i] * w[i] * fnet; }
                 }
                 if ms.contact_samples == 0 && self.log_contacts { self.contact_vrel.push((dfree - dprev_old) / dt); }
                 ms.contact_samples += 1;
@@ -1242,7 +1453,8 @@ impl Drum {
         }
 
         // 5) hand: implicit multi-point damper + spring:  (I + c/(2dt) G) f = −c/(2dt)(w_free − w_prev) − k w_now
-        if self.hand.target > 0.0 || self.hand.amount > 0.0 {
+        if hand {
+            if self.hand_g_stale { self.hand_coupling(); }
             let h = &mut self.hand;
             if h.amount == 0.0 { // (re)entering contact: no artificial velocity jump
                 for p in 0..HAND_P { h.w_prev[p] = (0..nm).map(|i| h.psi[i][p] * self.q1[i]).sum(); }
@@ -1263,35 +1475,16 @@ impl Drum {
             h.w_prev = wnow;
         }
 
-        // 6) output (velocity at pickups) fused with the energy sum for the next sample's tension
-        let (mut l, mut r, mut e) = (0.0, 0.0, 0.0);
+        // 6) output (velocity at pickups) and the energy sum for the next sample's tension
+        if !free { let mut at = 0; while at < nm { let to = (at + TILE).min(nm); self.add_sums(at, to, &mut low, &mut high); at = to; } }
+        let (l, r, e) = (low.l + high.l, low.r + high.r, low.energy + high.energy);
         // patch_gain > 0: velocity of the struck patch (the last stroke's contact weights), for its sound through the air
-        let mut vs = 0.0;
-        if self.p.patch_gain > 0.0 && self.patch_on {
-            let (q, q1, sw) = (&self.q[..nm], &self.q1[..nm], &self.patch_w[..nm]);
-            for i in 0..nm { vs += sw[i] * (q[i] - q1[i]); }
-        }
-        {
-            let (q, q1, pl, pr, k2) = (&self.q[..nm], &self.q1[..nm], &self.pick[0][..nm], &self.pick[1][..nm], &self.k2[..nm]);
-            if self.has_pick_q {
-                let (ql, qr) = (&self.pick_q[0][..nm], &self.pick_q[1][..nm]);
-                for i in 0..nm {
-                    let v = q[i] - q1[i]; let x = 0.5 * (q[i] + q1[i]);
-                    l += pl[i] * v + ql[i] * x; r += pr[i] * v + qr[i] * x;
-                    e += k2[i] * q[i] * q[i];
-                }
-            } else {
-                for i in 0..nm {
-                    let v = q[i] - q1[i];
-                    l += pl[i] * v; r += pr[i] * v;
-                    e += k2[i] * q[i] * q[i];
-                }
-            }
-        }
+        let vs = low.patch + high.patch;
         self.energy = e;
+        self.pumping = false;
         if self.p.pump_k > 0.0 {
-            // only the modes below pump_j0 contribute (the others have lk = 0; skipping them leaves the sum bit-identical)
-            let el: f64 = { let (q, lk) = (&self.q[..nm], &self.pump_lowk2[..nm]); self.pump_idx.iter().map(|&i| { let i = i as usize; lk[i] * q[i] * q[i] }).sum() };
+            // only the modes below pump_j0 drive the pump
+            let el = low.energy;
             let strain = self.c_nl_ref * el * self.nl_inv_g2 / self.tension.max(1.0);
             // pump_eta_s > 0: the high modes may hold at most η·(S / S_ref) of the low modes' energy instead of η: the
             // transfer grows with the strain, so as the head calms down the high modes fall faster than the low ones
@@ -1304,6 +1497,7 @@ impl Drum {
             let shape = if self.p.pump_sref > 0.0 { strain / self.p.pump_sref } else { 1.0 };
             let s = strain * shape * self.p.pump_k * sat;
             if s > 1e-9 {
+                self.pumping = true;
                 let (q, q1, pw) = (&mut self.q[..nm], &mut self.q1[..nm], &self.pump_w[..nm]);
                 for i in self.hf_pump_start..nm { let g = 1.0 + s * pw[i]; q[i] *= g; q1[i] *= g; }
             }
@@ -1311,14 +1505,10 @@ impl Drum {
         let g = self.sr * self.out_gain;
         let mut stick = 0.0;
         if self.p.stick_gain > 0.0 {
-            const RATIO: [f64; 4] = [1.0, 2.756, 5.404, 8.933];
-            const AMP: [f64; 4] = [1.0, 0.7, 0.5, 0.35];
-            let dt = self.dt;
             for m in 0..4 {
-                let w = 2.0 * PI * self.p.stick_f1 * RATIO[m]; if w * dt > 1.5 { continue; }
-                let r = (-w / (2.0 * self.p.stick_q) * dt).exp();
+                let (c1, c2, cf) = self.stick_c[m]; if cf == 0.0 { continue; }
                 let (y, y1) = (self.stick_y[m][0], self.stick_y[m][1]);
-                let yn = 2.0 * r * (w * dt).cos() * y - r * r * y1 + dt * dt * AMP[m] * self.wood_force;
+                let yn = c1 * y - c2 * y1 + cf * self.wood_force;
                 stick += yn - y; // velocity (radiated ∝ velocity, like the membrane output)
                 self.stick_y[m] = [yn, y];
             }
@@ -1343,7 +1533,21 @@ impl Drum {
         } else { 0.0 };
         let imp = if self.p.impact_gain != 0.0 { self.p.impact_gain * self.out_gain * (self.last_force - self.prev_force) * self.sr } else { 0.0 };
         self.prev_force = self.last_force;
+        if self.counter % MODE_CHECK == 0 { self.check_modes(); }
+        if self.counter % REST_CHECK == 0 { self.check_rest(); }
         (l * g + imp + stick + dir + patch, r * g + imp + stick + dir + patch)
+    }
+
+    /// Add the output sums of the modes at..to (split at pump_j0).
+    #[inline]
+    fn add_sums(&self, at: usize, to: usize, low: &mut Sums, high: &mut Sums) {
+        let w = Weights { p: [&self.pick[0], &self.pick[1]], d: [&self.pick_q[0], &self.pick_q[1]], patch: &self.patch_w, k2: &self.k2 };
+        let mid = self.n_low.clamp(at, to);
+        for (a, b, s) in [(at, mid, low), (mid, to, high)] {
+            if a == b { continue; }
+            let t = if self.chans == 1 { fast::output_sums::<false>(&self.q, &self.q1, &w, a, b) } else { fast::output_sums::<true>(&self.q, &self.q1, &w, a, b) };
+            s.l += t.l; s.r += t.r; s.patch += t.patch; s.energy += t.energy;
+        }
     }
 
     /// Instantaneous effective frequency of mode i (Hz), linear part only

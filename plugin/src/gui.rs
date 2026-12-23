@@ -224,10 +224,15 @@ impl NiceEguiApp for Gui {
 
     fn editor_closed(&mut self) { self.ctx = None; self.banner = None; }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) { self.show(ui); }
+}
+
+impl Gui {
+    /// One frame. It asks for no further frame by the clock: input makes egui draw, and a value changed from outside
+    /// (automation, undo, a loaded state) is reported by nice-plug through the `RepaintNotifier`.
+    fn show(&mut self, ui: &mut egui::Ui) {
         let Some(ctx) = self.ctx.as_ref() else { return };
         let setter = ctx.param_setter();
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50)); // follow automation
         draw(ui, &self.params, &setter, self.banner.as_ref());
     }
 }
@@ -362,6 +367,9 @@ pub fn draw(ui: &mut egui::Ui, p: &TimpaniParams, setter: &ParamSetter, banner: 
             });
             let nat = gr.response.rect.width() - 5.0 * gap;
             ui.data_mut(|m| m.insert_temp(gid, nat));
+            // the gaps of this frame came from the last frame's width: draw once more until they agree (after the number of
+            // drums or a size changed). Nothing else redraws the editor by itself.
+            if (nat - natural).abs() > 0.5 { ui.ctx().request_repaint(); }
             if any_bad { ui.label(RichText::new("Ranges in red overlap: a key there goes to the drum on the note's MIDI channel, else the first drum.").color(Color32::from_rgb(230, 90, 70))); }
             ui.horizontal(|ui| {
                 ui.label(RichText::new("A strike key goes to the drum whose Low–High holds it (any MIDI channel). Pan: offset from the layout position.")
@@ -450,6 +458,58 @@ mod tests {
                 if k > 0 { assert!(sizes[k] < sizes[k - 1], "{n} drums: sizes not large to small {:?}", &sizes[..n as usize]); }
             }
             println!("{n} drums: {:?} ranges {:?}", &sizes[..n as usize], &rg[..n as usize]);
+        }
+    }
+
+    /// One frame; returns how long egui is willing to wait for the next one, and what was drawn.
+    fn frame(ctx: &egui::Context, g: &mut Gui, time: f64, events: Vec<egui::Event>) -> (std::time::Duration, String) {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(WINDOW.0, WINDOW.1))), time: Some(time), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| g.show(ui)); out.textures_delta.clear();
+        (out.viewport_output[&egui::ViewportId::ROOT].repaint_delay, format!("{:?}", out.shapes.iter().map(|s| &s.shape).collect::<Vec<_>>()))
+    }
+    /// Draw only the frames egui asks for, until it asks for none; the number of frames and the last picture.
+    fn settle(ctx: &egui::Context, g: &mut Gui, time: &mut f64, mut events: Vec<egui::Event>) -> (usize, String) {
+        for k in 1..=200 {
+            let (d, pic) = frame(ctx, g, *time, std::mem::take(&mut events));
+            if d > std::time::Duration::from_secs(5) { return (k, pic); }
+            *time += d.as_secs_f64().max(1.0 / 60.0);
+        }
+        panic!("the editor keeps asking for frames while nothing changes");
+    }
+
+    /// While nothing changes the editor asks for no frame; after a click, egui's own frames are enough to show the result.
+    #[test]
+    fn redraws_only_after_a_change() {
+        let p = Arc::new(TimpaniParams::default());
+        let fake = Fake; let setter = ParamSetter::new(&fake);
+        let ctx = egui::Context::default(); style(&ctx);
+        let mut g = Gui { params: p.clone(), ctx: Some(GuiContext::new(Arc::new(Fake))), banner: None };
+        let mut t = 0.0;
+        let (n, before) = settle(&ctx, &mut g, &mut t, vec![]);
+        println!("open: {n} frames");
+        // click "Hard" (found by its text), then "3" drums by the parameter, as automation / undo would
+        let click = |pos: Pos2, down: bool| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() };
+        let mut at = None;
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(WINDOW.0, WINDOW.1))), time: Some(t), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| { draw(ui, &p, &setter, None); }); out.textures_delta.clear();
+        for cs in &out.shapes {
+            if let egui::Shape::Text(x) = &cs.shape { if x.galley.text() == "Hard" { at = Some(x.visual_bounding_rect().center()); } }
+        }
+        let at = at.expect("the Hard button");
+        settle(&ctx, &mut g, &mut t, vec![egui::Event::PointerMoved(at)]);
+        settle(&ctx, &mut g, &mut t, vec![click(at, true)]);
+        settle(&ctx, &mut g, &mut t, vec![click(at, false)]);
+        assert!(p.mallet.value() == crate::MalletP::Hard);
+        let (n, after) = settle(&ctx, &mut g, &mut t, vec![egui::Event::PointerGone]);
+        println!("click: {n} frames after the pointer left");
+        assert!(after != before);
+        t += 10.0; assert!(frame(&ctx, &mut g, t, vec![]).1 == after, "the click's result was not drawn completely");
+        // a change from outside: one notified frame, and the frames it asks for
+        for count in [3, 5, 1] {
+            set_count(&p, &setter, count);
+            let (n, pic) = settle(&ctx, &mut g, &mut t, vec![]);
+            println!("{count} drums: {n} frames");
+            t += 10.0; assert!(frame(&ctx, &mut g, t, vec![]).1 == pic, "{count} drums: not settled");
         }
     }
 

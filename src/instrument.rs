@@ -221,6 +221,11 @@ impl Instrument {
     }
     pub fn roll_active(&self) -> bool { self.roll_momentary || self.roll_latched }
     pub fn is_rolling(&self) -> bool { self.rolling }
+    /// The next block is silence: the drum is at rest, no event is queued and no roll is running.
+    pub fn is_idle(&self) -> bool { self.drum.is_resting() && !self.rolling && self.events.is_empty() }
+    /// The next block may sound: the drum is not at rest, a roll is running or a note starts. (A resting drum that only
+    /// gets controllers stays silent.)
+    pub fn may_sound(&self) -> bool { !self.drum.is_resting() || self.rolling || self.events.iter().any(|e| matches!(e, Event::NoteOn { .. })) }
 
     /// Host reset: silence the drum and clear performance state (keeps tuning and CC values).
     pub fn reset(&mut self) {
@@ -379,6 +384,11 @@ impl Instrument {
     /// Render one block. `out_l`/`out_r` must have equal length.
     pub fn process(&mut self, s: &Settings, out_l: &mut [f32], out_r: &mut [f32]) {
         self.apply_settings(s);
+        if self.is_idle() { // no event, no roll, the drum at rest: silence
+            out_l.fill(0.0); out_r.fill(0.0);
+            self.drum.rest(out_l.len()); self.samples += out_l.len() as u64;
+            return;
+        }
         let mut ev = std::mem::take(&mut self.events);
         ev.sort_unstable_by_key(|e| (e.t(), e.prio()));
         let mut k = 0;

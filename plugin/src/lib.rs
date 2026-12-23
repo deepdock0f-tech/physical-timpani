@@ -324,7 +324,9 @@ impl Plugin for PhysTimpani {
     fn params(&self) -> Arc<dyn Params> { self.params.clone() }
 
     fn editor(&mut self, _ex: AsyncExecutor<Self>) -> Option<Self::Editor> {
-        create_egui_editor(self.editor_state.clone(), RepaintNotifier::new(), EguiNiceSettings::new().with_tile("Physical Timpani"),
+        // drawn only on input or when nice-plug reports a changed value (automation, undo, state): looked for at most 20 times/s
+        create_egui_editor(self.editor_state.clone(), RepaintNotifier::new(),
+            EguiNiceSettings::new().with_tile("Physical Timpani").with_repaint_poll_interval(std::time::Duration::from_millis(50)),
             gui::Gui { params: self.params.clone(), ctx: None, banner: None })
     }
 
