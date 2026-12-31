@@ -167,7 +167,7 @@ From top to bottom the editor has "Playing" (playing settings shared by all drum
   [Output], [Output level (−24 to +12 dB)],
 )
 
-For controls that exist both as a parameter and as a CC (Position, Hand, Roll speed, Roll dyn.), whichever was moved last applies.
+For controls that exist both as a parameter and as a CC (Position, Hand, Roll speed, Roll dyn., Closing accent), whichever was moved last applies.
 
 == Drums
 #table(columns: (auto, 1fr),
@@ -196,11 +196,11 @@ Opening "More settings" shows:
   [Hand mute], [A hand resting on the head (0–1, default 0)],
   [Left hand], [Strength of the left hand (0.70–1.00, default 0.92) (@sec-position)],
   [Humanize], [Variation from stroke to stroke (0–1, default 0.35)],
-  [Accent range], [Range of the closing stroke's accent (0–80, default 40) (@sec-roll)],
+  [Closing accent], [Accent of a roll's closing stroke (−40 to +40, default 0 = none). Same as CC26 (@sec-roll)],
   [Roll key hold], [Below this velocity the roll keyswitch acts only while held (default 40)],
 )
 
-The bottom line of the editor lists the keyswitches and the Damp controller.
+Keyswitches and CC numbers are shown in small type next to the names of the buttons and knobs.
 
 // ---------------------------------------------------------------- 5
 #pagebreak(weak: true)
@@ -266,7 +266,7 @@ One note becomes a roll as long as the note.
 - *Ending*:
   - Switching the roll off while the note is still held (releasing #ks[C1], or pressing it again when toggled) plays one closing stroke and ends the roll.
   - If the note ends while the roll is on, the roll stops without a closing stroke (the head keeps ringing).
-- *Strength of the closing stroke*: the CC11 value plus an accent from CC26. CC26 64 = no accent, 127 = +40, 0 = −40 (the range is "Accent range"). If CC26 is never sent, there is no accent. The closing stroke hits a vibrating head with a small preparatory motion, so it never gets the rough component of strokes harder than ff (velocity about 111 and above).
+- *Strength of the closing stroke*: the CC11 value plus an accent from CC26. CC26 64 = no accent, 127 = +40, 0 = −40. The parameter "Closing accent" (−40 to +40, 0 = CC26 64) does the same; whichever was moved last applies. The closing stroke hits a vibrating head with a small preparatory motion, so it never gets the rough component of strokes harder than ff (velocity about 111 and above).
 
 #note[
   When releasing the roll keyswitch and ending the note fall on the same instant, the note end is processed first (@sec-order).
@@ -374,7 +374,7 @@ Other keys below C2 do nothing.
   [CC19], [Roll speed], [Roll speed (1–127 = 6 to 24 strokes/s). 0, or never sent, = automatic],
   [CC20], [Position], [Strike position (0 towards the centre, 64 normal, 127 near the rim)],
   [CC21], [Hand], [Hands (43–84 alternate, below left, above right)],
-  [CC26], [—], [Accent of the closing stroke (64 = none, 0 = −40, 127 = +40)],
+  [CC26], [Closing accent], [Accent of the closing stroke (64 = none, 0 = −40, 127 = +40)],
   [CC64], [Hand mute (1 = same as Damp)], [Damp (63 or below stops the sound, 64 or above lifts the hand)],
 )
 CCs apply to all drums. The CC numbers are fixed.
@@ -422,7 +422,7 @@ These are the names shown in the host's generic parameter view and in automation
   [Distance], [close mic, 0.2–10 m], [close mic], [yes],
   [Distance lowers level], [on / off], [off], [yes],
   [Roll KS momentary below vel], [1–127], [40], [no],
-  [Closing accent range], [0–80], [40], [no],
+  [Closing accent], [−40 to +40], [0], [yes],
 )
 \* Values right after insertion. Pressing "Number" in the editor sets the sizes and pedals of that set (@sec-multi).
 

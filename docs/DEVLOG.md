@@ -3,6 +3,11 @@
 
 # ティンパニ音源 開発ログ
 
+## 2026-12-31 v0.7.15: Closing accent のつまみ、キースイッチと CC 番号の表示
+- 「Accent range」は CC26 の効く幅で、CC26 を送らないと回しても何も変わらず、分かりにくかった。増減そのもののつまみ「Closing accent」（id accent、−40〜+40 = CC26 の 1〜127、0 = 64）に替え、幅は定数 `ACCENT_RANGE` = 40 に
+- `Settings.accent` は CC と同じ 0〜1（64/127 = なし）。ほかの CC と同じく、最後に動かした方が効く。itest に確認を追加
+- 画面の下の一覧をやめ、番号は「Roll speed CC19」「Soft (C0)」のように名前の横へ（gui.rs の `tagged`）。More settings の列は、名前の長さに合わせて幅を分ける
+
 ## 2026-12-31 v0.7.14: CC 番号を固定し、値のつまみに
 - 症状: More settings の「CC roll dynamics 11」などの横棒が、CC 番号ではなく値の設定に見える
 - CC 番号のパラメータ（ccdyn・ccspd・ccpos・cchand・ccacc・ccdamp）と `Settings.cc_*` を削除し、`instrument.rs` の定数 `CC_*` に

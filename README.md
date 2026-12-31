@@ -58,7 +58,7 @@ To build it yourself instead, see "Build from source" in INSTALL.md.
 | 26 | Closing stroke accent (64 = none) |
 | 64 | Damp: 63 or below stops the drum |
 
-The CC numbers are fixed; except for CC26, the same values can be set with knobs in the plug-in. The full manual is in
+The CC numbers are fixed; the same values can be set with knobs in the plug-in. The full manual is in
 [docs/manual/manual_en.pdf](docs/manual/manual_en.pdf) (Japanese: `manual.pdf`).
 
 ## Limitations

@@ -401,7 +401,7 @@ pub fn draw(ui: &mut egui::Ui, p: &TimpaniParams, setter: &ParamSetter, banner: 
                     knob(ui, cell(3), &p.hand_mute, setter, 36.0, None);
                     knob(ui, cell(4), &p.left_strength, setter, 36.0, None);
                     knob(ui, cell(5), &p.humanize, setter, 36.0, None);
-                    knob(ui, cell(6), &p.accent_range, setter, 36.0, None);
+                    knob(ui, cell(6), &p.accent, setter, 36.0, None);
                     knob(ui, cell(7), &p.roll_threshold, setter, 36.0, None);
                     KNOB_CELL.with(|c| c.set(0.0));
                 });

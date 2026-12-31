@@ -71,7 +71,7 @@ pub struct Settings {
     pub left_strength: f64,   // left hand velocity factor, but the drop is at most LEFT_MAX_DROP (owner 2026-11-25)
     pub humanize: f64,        // 0..1
     pub roll_threshold: u8,   // keyswitch velocity below = momentary
-    pub accent_range: f64,    // accent CC 0/127 -> ∓ this many velocity steps
+    pub accent: f64,          // closing accent, same scale as its CC (0..1, 64/127 = none); last writer wins
     /// Dynamic range (dB) between velocity 1 and 127 (owner 2026-11-27, to sit with other libraries); 0 = the drum's
     /// own (about 69 dB since v0.7.9). Only the level of each stroke changes, not its sound (Drum::set_strike_gain).
     pub dyn_range_db: f64,
@@ -88,7 +88,7 @@ impl Default for Settings {
         Settings { mode: Mode::Pedal, pedal_note: 45.0, pedal_glide_s: 0.04, simple_retune_s: 0.0,
             mallet: MalletSel::Medium, position: 0.5, hand: 0.5, cloth: 0.0, hand_mute: 0.0, gain_db: 0.0,
             left_strength: 0.92, humanize: 0.35,
-            roll_threshold: 40, accent_range: 40.0, dyn_range_db: 0.0, distance_m: 0.0, distance_level: false, roll_dyn: 100.0 / 127.0, roll_speed: -1.0 }
+            roll_threshold: 40, accent: 64.0 / 127.0, dyn_range_db: 0.0, distance_m: 0.0, distance_level: false, roll_dyn: 100.0 / 127.0, roll_speed: -1.0 }
     }
 }
 
@@ -168,6 +168,8 @@ pub const CC_POS: u8 = 20;
 pub const CC_HAND: u8 = 21;
 pub const CC_ACCENT: u8 = 26;
 pub const CC_DAMP: u8 = 64;
+/// The accent CC at 127 / 1: the closing stroke is this many velocity steps stronger / weaker
+pub const ACCENT_RANGE: f64 = 40.0;
 
 const MAX_EVENTS: usize = 1024;
 
@@ -179,7 +181,7 @@ pub struct Instrument {
     mallet: MalletSel, last_mallet_param: Option<MalletSel>,
     pos: f64, last_pos_param: Option<f64>,
     hand: f64, last_hand_param: Option<f64>,
-    dyn_cc: f64, speed_cc: Option<f64>, accent_cc: f64, last_rdyn_param: Option<f64>, last_rspeed_param: Option<f64>,
+    dyn_cc: f64, speed_cc: Option<f64>, accent_cc: f64, last_rdyn_param: Option<f64>, last_rspeed_param: Option<f64>, last_accent_param: Option<f64>,
     closing: bool, // the stroke being made is a roll's closing stroke
     roll_momentary: bool, roll_latched: bool,
     held_key: Option<u8>,
@@ -216,7 +218,7 @@ impl Instrument {
         let sr = drum.sr;
         Instrument { drum, sr, events: Vec::with_capacity(MAX_EVENTS),
             mallet: MalletSel::Medium, last_mallet_param: None, pos: 0.5, last_pos_param: None,
-            hand: 0.5, last_hand_param: None, dyn_cc: 100.0 / 127.0, speed_cc: None, accent_cc: 64.0 / 127.0, last_rdyn_param: None, last_rspeed_param: None, closing: false,
+            hand: 0.5, last_hand_param: None, dyn_cc: 100.0 / 127.0, speed_cc: None, accent_cc: 64.0 / 127.0, last_rdyn_param: None, last_rspeed_param: None, last_accent_param: None, closing: false,
             roll_momentary: false, roll_latched: false, held_key: None, rolling: false, to_next: 0.0,
             next_hand: 0, last_pedal: f64::NAN, rng: 0x9E3779B97F4A7C15, strokes: 0, last_stroke_vel: 0.0, samples: 0, last_stroke_at: None, stroke_log: None, medium_rc: None, medium_k: 1.0, pedal_min: PEDAL_MIN, pedal_max: PEDAL_MAX, damp: false, last_hand_mute: 0.0, roll_lift_m: 0.0, in_roll_stroke: false, vel_points: VEL_POINTS }
     }
@@ -252,6 +254,7 @@ impl Instrument {
         if self.last_rspeed_param != Some(s.roll_speed) {
             self.speed_cc = if s.roll_speed < 0.0 { None } else { Some(s.roll_speed.min(1.0)) }; self.last_rspeed_param = Some(s.roll_speed);
         }
+        if self.last_accent_param != Some(s.accent) { self.accent_cc = s.accent.clamp(0.0, 1.0); self.last_accent_param = Some(s.accent); }
         if s.mode == Mode::Pedal {
             let p = s.pedal_note.clamp(self.pedal_min, self.pedal_max);
             if p != self.last_pedal {
@@ -316,7 +319,7 @@ impl Instrument {
         self.to_next = self.roll_interval(s);
     }
     fn final_stroke(&mut self, s: &Settings) {
-        let acc = (self.accent_cc * 127.0 - 64.0) / 63.0 * s.accent_range; // velocity steps
+        let acc = (self.accent_cc * 127.0 - 64.0) / 63.0 * ACCENT_RANGE; // velocity steps
         let v = ((self.dyn_cc * 127.0 + acc) / 127.0).clamp(1.0 / 127.0, 1.0);
         // the closing stroke hits a vibrating head with little back-swing, so it never gets the ff–fff strike
         // component, however large the accent (owner 2026-11-25); its loudness still follows CC11 + CC26

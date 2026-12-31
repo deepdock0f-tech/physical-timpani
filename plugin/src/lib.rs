@@ -133,8 +133,9 @@ pub struct TimpaniParams {
     pub humanize: FloatParam,
     #[id = "rthr"]
     pub roll_threshold: IntParam,
-    #[id = "accr"]
-    pub accent_range: FloatParam,
+    /// closing accent in velocity steps (−40..40 = CC26 1..127, 0 = CC26 64 = none)
+    #[id = "accent"]
+    pub accent: FloatParam,
     /// Dynamic range between velocity 1 and 127 (dB); at the top (69 dB since v0.7.9; 78 dB v0.7.5–v0.7.8) the drum's own
     #[id = "dynr"]
     pub dyn_range: FloatParam,
@@ -192,7 +193,8 @@ impl Default for TimpaniParams {
             roll_threshold: IntParam::new("Roll KS momentary below vel", 40, IntRange::Linear { min: 1, max: 127 }).non_automatable()
                 .with_value_to_string(Arc::new(|v| format!("vel < {v}")))
                 .with_string_to_value(Arc::new(|s| s.trim().trim_start_matches("vel").trim().trim_start_matches('<').trim().parse().ok())),
-            accent_range: FloatParam::new("Closing accent range", 40.0, FloatRange::Linear { min: 0.0, max: 80.0 }).with_step_size(1.0).non_automatable(),
+            accent: FloatParam::new("Closing accent", 0.0, FloatRange::Linear { min: -ins::ACCENT_RANGE as f32, max: ins::ACCENT_RANGE as f32 }).with_step_size(1.0)
+                .with_value_to_string(Arc::new(|v| if v.abs() < 0.5 { "0".into() } else { format!("{v:+.0}") })),
             dyn_range: FloatParam::new("Dynamic range", 69.0, FloatRange::Linear { min: 20.0, max: 69.0 }).with_step_size(0.5)
                 .with_value_to_string(Arc::new(|v| if v >= 68.9 { "natural (69 dB)".into() } else { format!("{v:.1} dB") })),
             distance: FloatParam::new("Distance", 0.0, FloatRange::Skewed { min: 0.0, max: 10.0, factor: 0.5 }).with_step_size(0.05)
@@ -270,7 +272,7 @@ impl PhysTimpani {
             left_strength: p.left_strength.value() as f64,
             humanize: p.humanize.value() as f64,
             roll_threshold: p.roll_threshold.value() as u8,
-            accent_range: p.accent_range.value() as f64,
+            accent: (64.0 + 63.0 * p.accent.value() as f64 / ins::ACCENT_RANGE) / 127.0,
             dyn_range_db: if p.dyn_range.value() >= 68.9 { 0.0 } else { p.dyn_range.value() as f64 },
             distance_m: if p.distance.value() < 0.2 { 0.0 } else { p.distance.value() as f64 },
             distance_level: p.distance_level.value(),

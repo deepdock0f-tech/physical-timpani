@@ -79,6 +79,14 @@ fn main() {
     check("roll: later strokes = CC11", (mid * 127.0 - 70.0).abs() < 10.0, format!("4th stroke vel {:.1} (CC11 = 70)", mid * 127.0));
     let closing_ok = (last.0 as f64 / SR - 1.0).abs() < 0.01 && last.1 * 127.0 > 95.0;
     check("roll: keyswitch release mid-note -> closing stroke with accent", closing_ok, format!("last stroke at {:.3} s, vel {:.1} (70 + 40)", last.0 as f64 / SR, last.1 * 127.0));
+    // the closing accent as a parameter: the same as CC26 (0 = CC26 64); a CC26 sent later wins
+    let closing = |evs: Vec<(f64, Event)>, a: f64| {
+        let mut e = vec![(0.0, cc(11, 70)), (0.01, on(KS_ROLL, 20.0 / 127.0)), (0.01, on(60, 1.0)), (0.5, off(KS_ROLL)), (0.6, off(60))]; e.extend(evs);
+        log(&run(new_inst(), 0.7, Settings { accent: (64.0 + 63.0 * a / 40.0) / 127.0, ..st }, e, &none)).last().unwrap().1 * 127.0
+    };
+    let (up, zero, down, c64, won) = (closing(vec![], 40.0), closing(vec![], 0.0), closing(vec![], -40.0), closing(vec![(0.0, cc(26, 64))], 0.0), closing(vec![(0.2, cc(26, 64))], 40.0));
+    check("closing accent parameter = CC26 (0 = 64), last writer wins", [(up, 110.0), (zero, 70.0), (down, 30.0), (c64, 70.0), (won, 70.0)].iter().all(|(a, b)| (a - b).abs() < 0.1),
+        format!("+40 {up:.1}, 0 {zero:.1}, -40 {down:.1}, CC26 = 64 {c64:.1}, +40 then CC26 = 64 {won:.1}"));
     let after: usize = lg.iter().filter(|x| x.0 as f64 / SR > 1.01).count();
     check("roll: no strokes after closing stroke", after == 0, format!("{} strokes after 1.01 s; total {}", after, lg.len()));
     let rate = (lg.len() - 1) as f64 / 0.99;
