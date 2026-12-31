@@ -131,18 +131,6 @@ pub struct TimpaniParams {
     pub left_strength: FloatParam,
     #[id = "human"]
     pub humanize: FloatParam,
-    #[id = "ccdyn"]
-    pub cc_dyn: IntParam,
-    #[id = "ccspd"]
-    pub cc_speed: IntParam,
-    #[id = "ccpos"]
-    pub cc_pos: IntParam,
-    #[id = "cchand"]
-    pub cc_hand: IntParam,
-    #[id = "ccacc"]
-    pub cc_accent: IntParam,
-    #[id = "ccdamp"]
-    pub cc_damp: IntParam,
     #[id = "rthr"]
     pub roll_threshold: IntParam,
     #[id = "accr"]
@@ -175,10 +163,6 @@ fn parse_note(s: &str) -> Option<f32> {
     Some(((oct + 1) * 12 + base + acc) as f32 + cents / 100.0)
 }
 
-fn cc_param(name: &str, default: i32) -> IntParam {
-    IntParam::new(name, default, IntRange::Linear { min: 0, max: 127 }).non_automatable()
-}
-
 impl Default for TimpaniParams {
     fn default() -> Self {
         Self {
@@ -205,13 +189,9 @@ impl Default for TimpaniParams {
             gain: FloatParam::new("Output", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             left_strength: FloatParam::new("Left hand strength", 0.92, FloatRange::Linear { min: 0.7, max: 1.0 }),
             humanize: FloatParam::new("Humanize", 0.35, FloatRange::Linear { min: 0.0, max: 1.0 }),
-            cc_dyn: cc_param("CC roll dynamics", 11),
-            cc_speed: cc_param("CC roll speed", 19),
-            cc_pos: cc_param("CC strike position", 20),
-            cc_hand: cc_param("CC hand", 21),
-            cc_accent: cc_param("CC closing accent", 26),
-            cc_damp: cc_param("CC damp (63 or below)", 64),
-            roll_threshold: IntParam::new("Roll KS momentary below vel", 40, IntRange::Linear { min: 1, max: 127 }).non_automatable(),
+            roll_threshold: IntParam::new("Roll KS momentary below vel", 40, IntRange::Linear { min: 1, max: 127 }).non_automatable()
+                .with_value_to_string(Arc::new(|v| format!("vel < {v}")))
+                .with_string_to_value(Arc::new(|s| s.trim().trim_start_matches("vel").trim().trim_start_matches('<').trim().parse().ok())),
             accent_range: FloatParam::new("Closing accent range", 40.0, FloatRange::Linear { min: 0.0, max: 80.0 }).with_step_size(1.0).non_automatable(),
             dyn_range: FloatParam::new("Dynamic range", 69.0, FloatRange::Linear { min: 20.0, max: 69.0 }).with_step_size(0.5)
                 .with_value_to_string(Arc::new(|v| if v >= 68.9 { "natural (69 dB)".into() } else { format!("{v:.1} dB") })),
@@ -289,8 +269,6 @@ impl PhysTimpani {
             gain_db: p.gain.value() as f64,
             left_strength: p.left_strength.value() as f64,
             humanize: p.humanize.value() as f64,
-            cc_dyn: p.cc_dyn.value() as u8, cc_speed: p.cc_speed.value() as u8, cc_pos: p.cc_pos.value() as u8,
-            cc_hand: p.cc_hand.value() as u8, cc_accent: p.cc_accent.value() as u8, cc_damp: p.cc_damp.value() as u8,
             roll_threshold: p.roll_threshold.value() as u8,
             accent_range: p.accent_range.value() as f64,
             dyn_range_db: if p.dyn_range.value() >= 68.9 { 0.0 } else { p.dyn_range.value() as f64 },

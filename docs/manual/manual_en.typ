@@ -76,7 +76,7 @@ A stroke therefore hits a head that may still be vibrating from the previous one
 
 == Conventions
 - Note names use C4 = 60 (the REAPER default): C2 = 36, C1 = 24, C0 = 12.
-- "CC11" means MIDI control change number 11. Every CC number can be changed in the settings (@sec-cc); this manual uses the default numbers.
+- "CC11" means MIDI control change number 11. The CC numbers are fixed (@sec-cc).
 - Names of controls and parameters are written as they appear in the plug-in (e.g. "Dynamic range").
 
 // ---------------------------------------------------------------- 2
@@ -197,8 +197,7 @@ Opening "More settings" shows:
   [Left hand], [Strength of the left hand (0.70–1.00, default 0.92) (@sec-position)],
   [Humanize], [Variation from stroke to stroke (0–1, default 0.35)],
   [Accent range], [Range of the closing stroke's accent (0–80, default 40) (@sec-roll)],
-  [Roll KS momentary below vel], [Below this velocity the roll keyswitch acts only while held (default 40)],
-  [CC roll dynamics etc.], [The CC numbers (@sec-cc)],
+  [Roll key hold], [Below this velocity the roll keyswitch acts only while held (default 40)],
 )
 
 The bottom line of the editor lists the keyswitches and the Damp controller.
@@ -260,14 +259,14 @@ Keyswitches lie below C2 and make no sound. They apply to all drums. Whichever w
 == Rolls <sec-roll>
 One note becomes a roll as long as the note.
 
-- *Switching on*: keyswitch #ks[C1] (24). Pressed with a velocity below 40 it acts only while held; pressed with 40 or more, each press toggles the roll on or off (the threshold is "Roll KS momentary below vel").
+- *Switching on*: keyswitch #ks[C1] (24). Pressed with a velocity below 40 it acts only while held; pressed with 40 or more, each press toggles the roll on or off (the threshold is "Roll key hold").
 - *Start*: a strike key pressed while the roll is on starts a roll. If the roll is switched on while a note is already held, the roll starts at that moment.
 - *Strength*: the first stroke uses the note's velocity. The second and later strokes use the value of CC11 (or of the parameter "Roll dynamics", whichever was moved last) as the velocity of each stroke. CC11 does not change the output level. Draw crescendos and diminuendos with CC11.
 - *Speed*: CC19 (1–127 = 6 to 24 strokes/s, 0 = automatic) or the parameter "Roll speed" (fully down = auto). When neither is sent, or CC19 is 0, or Roll speed is auto, the speed follows the CC11 strength (9 strokes/s when soft, 16 strokes/s when loud). The intervals vary a little with Humanize.
 - *Ending*:
   - Switching the roll off while the note is still held (releasing #ks[C1], or pressing it again when toggled) plays one closing stroke and ends the roll.
   - If the note ends while the roll is on, the roll stops without a closing stroke (the head keeps ringing).
-- *Strength of the closing stroke*: the CC11 value plus an accent from CC26. CC26 64 = no accent, 127 = +40, 0 = −40 (the range is "Accent range"). The closing stroke hits a vibrating head with a small preparatory motion, so it never gets the rough component of strokes harder than ff (velocity about 111 and above).
+- *Strength of the closing stroke*: the CC11 value plus an accent from CC26. CC26 64 = no accent, 127 = +40, 0 = −40 (the range is "Accent range"). If CC26 is never sent, there is no accent. The closing stroke hits a vibrating head with a small preparatory motion, so it never gets the rough component of strokes harder than ff (velocity about 111 and above).
 
 #note[
   When releasing the roll keyswitch and ending the note fall on the same instant, the note end is processed first (@sec-order).
@@ -281,7 +280,7 @@ One note becomes a roll as long as the note.
 - *Humanize*: small variations of mallet speed (±8 % × Humanize), strike position and roll intervals from stroke to stroke. 0 makes every stroke the same.
 
 == Damping and mutes
-- *Damp* (CC64): 63 or below puts a hand on the head and stops the sound; 64 or above lifts it. If CC64 is never sent, the drums are not damped. It applies to all drums. The CC number is set with "CC damp".
+- *Damp* (CC64): 63 or below puts a hand on the head and stops the sound; 64 or above lifts it. If CC64 is never sent, the drums are not damped. It applies to all drums.
 - *Hand mute*: a hand resting on the head, 0–1. Can be automated (treated as 1 while Damp is on).
 - *Cloth mute*: a cloth on the head, 0–1.
 
@@ -370,15 +369,15 @@ Other keys below C2 do nothing.
 
 == Control changes <sec-cc>
 #table(columns: (auto, auto, 1fr),
-  [CC], [Setting for its number], [Function],
-  [CC11], [CC roll dynamics], [Strength of the second and later roll strokes (used as velocity). Does not change the output level],
-  [CC19], [CC roll speed], [Roll speed (1–127 = 6 to 24 strokes/s). 0, or never sent, = automatic],
-  [CC20], [CC strike position], [Strike position (0 towards the centre, 64 normal, 127 near the rim)],
-  [CC21], [CC hand], [Hands (43–84 alternate, below left, above right)],
-  [CC26], [CC closing accent], [Accent of the closing stroke (64 = none, 0 = −40, 127 = +40)],
-  [CC64], [CC damp (63 or below)], [Damp (63 or below stops the sound, 64 or above lifts the hand)],
+  [CC], [Knob for the same value], [Function],
+  [CC11], [Roll dyn.], [Strength of the second and later roll strokes (used as velocity). Does not change the output level],
+  [CC19], [Roll speed], [Roll speed (1–127 = 6 to 24 strokes/s). 0, or never sent, = automatic],
+  [CC20], [Position], [Strike position (0 towards the centre, 64 normal, 127 near the rim)],
+  [CC21], [Hand], [Hands (43–84 alternate, below left, above right)],
+  [CC26], [—], [Accent of the closing stroke (64 = none, 0 = −40, 127 = +40)],
+  [CC64], [Hand mute (1 = same as Damp)], [Damp (63 or below stops the sound, 64 or above lifts the hand)],
 )
-CCs apply to all drums. The CC numbers are set in "More settings".
+CCs apply to all drums. The CC numbers are fixed.
 
 == Order of events at the same time <sec-order>
 MIDI events at the same instant are processed in this order:
@@ -422,7 +421,6 @@ These are the names shown in the host's generic parameter view and in automation
   [Dynamic range], [20–69 dB], [natural (69 dB)], [yes],
   [Distance], [close mic, 0.2–10 m], [close mic], [yes],
   [Distance lowers level], [on / off], [off], [yes],
-  [CC roll dynamics etc. (6)], [0–127], [11, 19, 20, 21, 26, 64], [no],
   [Roll KS momentary below vel], [1–127], [40], [no],
   [Closing accent range], [0–80], [40], [no],
 )

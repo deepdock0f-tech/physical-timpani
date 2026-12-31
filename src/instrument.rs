@@ -70,9 +70,6 @@ pub struct Settings {
     pub gain_db: f64,
     pub left_strength: f64,   // left hand velocity factor, but the drop is at most LEFT_MAX_DROP (owner 2026-11-25)
     pub humanize: f64,        // 0..1
-    pub cc_dyn: u8, pub cc_speed: u8, pub cc_pos: u8, pub cc_hand: u8, pub cc_accent: u8,
-    /// damp CC (owner 2026-11-27, was keyswitch B0): 64 or above (and never sent) = ringing, 63 or below = the hand on the head
-    pub cc_damp: u8,
     pub roll_threshold: u8,   // keyswitch velocity below = momentary
     pub accent_range: f64,    // accent CC 0/127 -> ∓ this many velocity steps
     /// Dynamic range (dB) between velocity 1 and 127 (owner 2026-11-27, to sit with other libraries); 0 = the drum's
@@ -90,7 +87,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings { mode: Mode::Pedal, pedal_note: 45.0, pedal_glide_s: 0.04, simple_retune_s: 0.0,
             mallet: MalletSel::Medium, position: 0.5, hand: 0.5, cloth: 0.0, hand_mute: 0.0, gain_db: 0.0,
-            left_strength: 0.92, humanize: 0.35, cc_dyn: 11, cc_speed: 19, cc_pos: 20, cc_hand: 21, cc_accent: 26, cc_damp: 64,
+            left_strength: 0.92, humanize: 0.35,
             roll_threshold: 40, accent_range: 40.0, dyn_range_db: 0.0, distance_m: 0.0, distance_level: false, roll_dyn: 100.0 / 127.0, roll_speed: -1.0 }
     }
 }
@@ -162,6 +159,15 @@ pub fn position_to_r(p: f64) -> f64 {
     // centre side: 0 -> r/a 0.30 (owner's A/B 2026-11-25; r/a 0.05 and 0.20 sounded like harmonics)
     if p < 0.5 { 0.30 + 0.45 * (p / 0.5) } else { 0.75 + 0.20 * ((p - 0.5) / 0.5) }
 }
+
+/// The controllers (fixed numbers): roll dynamics, roll speed, strike position, hand, closing accent, damp
+/// (64 or above, and never sent, = ringing; 63 or below = the hand on the head).
+pub const CC_DYN: u8 = 11;
+pub const CC_SPEED: u8 = 19;
+pub const CC_POS: u8 = 20;
+pub const CC_HAND: u8 = 21;
+pub const CC_ACCENT: u8 = 26;
+pub const CC_DAMP: u8 = 64;
 
 const MAX_EVENTS: usize = 1024;
 
@@ -324,14 +330,14 @@ impl Instrument {
         match e {
             Event::Cc { cc, value, .. } => {
                 let v = value.clamp(0.0, 1.0) as f64;
-                if cc == s.cc_dyn { self.dyn_cc = v; }
+                if cc == CC_DYN { self.dyn_cc = v; }
                 // speed CC (owner 2026-11-29, "CC19=0でオートがわかりやすくていい"): 0 = automatic (from the dynamics),
                 // 1..127 = 6..24 strokes/s
-                if cc == s.cc_speed { let n = (v * 127.0).round(); self.speed_cc = if n < 0.5 { None } else { Some((n - 1.0) / 126.0) }; }
-                if cc == s.cc_pos { self.pos = v; }
-                if cc == s.cc_hand { self.hand = v; }
-                if cc == s.cc_accent { self.accent_cc = v; }
-                if cc == s.cc_damp {
+                if cc == CC_SPEED { let n = (v * 127.0).round(); self.speed_cc = if n < 0.5 { None } else { Some((n - 1.0) / 126.0) }; }
+                if cc == CC_POS { self.pos = v; }
+                if cc == CC_HAND { self.hand = v; }
+                if cc == CC_ACCENT { self.accent_cc = v; }
+                if cc == CC_DAMP {
                     let d = v < 63.5 / 127.0;
                     if d != self.damp { self.damp = d; self.drum.set_hand(if d { 1.0 } else { self.last_hand_mute }, 0.03); }
                 }

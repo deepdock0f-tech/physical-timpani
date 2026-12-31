@@ -6,7 +6,6 @@ use crate::{SizeP, TimpaniParams};
 use egui::{self, Color32, Pos2, RichText, Sense, Stroke, Vec2};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::prelude::*;
-use nice_plug_egui::widgets::ParamSlider;
 use nice_plug_egui::NiceEguiApp;
 use std::f32::consts::PI;
 use std::sync::Arc;
@@ -198,12 +197,6 @@ fn int_buttons(ui: &mut egui::Ui, p: &IntParam, setter: &ParamSetter, lo: i32, h
     });
 }
 
-fn row<P: Param>(ui: &mut egui::Ui, label: &str, p: &P, setter: &ParamSetter) {
-    ui.label(label);
-    ui.add(ParamSlider::for_param(p, setter).with_width(150.0));
-    ui.end_row();
-}
-
 /// Gold heading with a gold underline under the word and a faint line on to the right edge.
 fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(2.0);
@@ -385,7 +378,7 @@ pub fn draw(ui: &mut egui::Ui, p: &TimpaniParams, setter: &ParamSetter, banner: 
                 ui.horizontal_top(|ui| {
                     // spread like the top row, so no name wraps onto a second line (owner: Simple retune sat lower)
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    KNOB_CELL.with(|c| c.set(((ui.available_width() - 7.0 * 6.0) / 7.0).max(68.0)));
+                    KNOB_CELL.with(|c| c.set(((ui.available_width() - 8.0 * 6.0) / 8.0).max(68.0)));
                     knob(ui, "Pedal speed", &p.pedal_glide, setter, 36.0, None);
                     knob(ui, "Simple retune", &p.simple_retune, setter, 36.0, None);
                     knob(ui, "Cloth mute", &p.cloth, setter, 36.0, None);
@@ -393,20 +386,13 @@ pub fn draw(ui: &mut egui::Ui, p: &TimpaniParams, setter: &ParamSetter, banner: 
                     knob(ui, "Left hand", &p.left_strength, setter, 36.0, None);
                     knob(ui, "Humanize", &p.humanize, setter, 36.0, None);
                     knob(ui, "Accent range", &p.accent_range, setter, 36.0, None);
+                    knob(ui, "Roll key hold", &p.roll_threshold, setter, 36.0, None);
                     KNOB_CELL.with(|c| c.set(0.0));
-                });
-                egui::Grid::new("more").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                    row(ui, "Roll KS momentary below vel", &p.roll_threshold, setter);
-                    row(ui, "CC roll dynamics", &p.cc_dyn, setter);
-                    row(ui, "CC roll speed", &p.cc_speed, setter);
-                    row(ui, "CC strike position", &p.cc_pos, setter);
-                    row(ui, "CC hand", &p.cc_hand, setter);
-                    row(ui, "CC closing accent", &p.cc_accent, setter);
-                    row(ui, "CC damp", &p.cc_damp, setter);
                 });
             });
             ui.add_space(6.0);
-            ui.label(RichText::new("Keyswitches: C0 Soft, D0 Medium, E0 Hard, F0 Wood, C1 Roll.  Damp: CC64 ≤ 63.").small().color(Color32::GRAY));
+            ui.label(RichText::new("Keyswitches: C0 Soft, D0 Medium, E0 Hard, F0 Wood, C1 Roll.").small().color(Color32::GRAY));
+            ui.label(RichText::new("MIDI CC: 11 Roll dyn., 19 Roll speed, 20 Position, 21 Hand, 26 Closing accent, 64 Damp (63 or below = hand on the head).").small().color(Color32::GRAY));
         }); });
     }
 }
