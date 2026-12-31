@@ -55,9 +55,21 @@ thread_local! {
 
 const ACCENT: Color32 = Color32::from_rgb(214, 170, 92);
 
+/// A name with its keyswitch or CC number after it, smaller and dimmer: "Roll speed|CC19".
+fn tagged(label: &str, size: f32, color: Color32, tag_color: Color32) -> egui::text::LayoutJob {
+    let (name, tag) = label.split_once('|').unwrap_or((label, ""));
+    let mut job = egui::text::LayoutJob::default();
+    job.append(name, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(size), color, ..Default::default() });
+    if !tag.is_empty() {
+        job.append(tag, 4.0, egui::TextFormat { font_id: egui::FontId::proportional((size * 0.8).round()), color: tag_color, valign: egui::Align::Center, ..Default::default() });
+    }
+    job
+}
+const TAG: Color32 = Color32::from_rgb(150, 138, 122);
+
 /// A round knob in the look of the owner's reference (grey body, dark pointer dot), with its name above and value below.
 /// `snap` maps a normalized value to an allowed one (the pedal: whole semitones). The arc starts at the default
-/// (centre for a pan).
+/// (centre for a pan). `label` may carry a tag (see `tagged`).
 fn knob<P: Param>(ui: &mut egui::Ui, label: &str, p: &P, setter: &ParamSetter, d: f32, snap: Option<&dyn Fn(f32) -> f32>) {
     knob_t(ui, label, p, setter, d, snap, None)
 }
@@ -67,7 +79,7 @@ fn knob_t<P: Param>(ui: &mut egui::Ui, label: &str, p: &P, setter: &ParamSetter,
     let w = (d + 30.0).max(68.0).max(KNOB_CELL.with(|c| c.get()));
     ui.allocate_ui_with_layout(Vec2::new(w, d + if label.is_empty() { 30.0 } else { 56.0 }), egui::Layout::top_down(egui::Align::Center), |ui| {
         ui.set_width(w);
-        if !label.is_empty() { ui.label(RichText::new(label).size(11.5)); }
+        if !label.is_empty() { ui.add(egui::Label::new(tagged(label, 11.5, ui.visuals().text_color(), TAG)).extend()); }
         ui.add_space(if label.is_empty() { 5.0 } else { 7.0 }); // the arc sits outside the knob: keep it clear of the name above and the value below
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(d), Sense::click_and_drag());
         ui.add_space(if label.is_empty() { 2.0 } else { 5.0 });
@@ -154,7 +166,8 @@ fn choice_tips<T: Enum + PartialEq + Copy + Send + Sync + 'static>(ui: &mut egui
     ui.horizontal(|ui| {
         let cur = p.value().to_index();
         for (i, n) in names.iter().enumerate() {
-            let mut r = ui.selectable_label(cur == i, *n);
+            let size = egui::TextStyle::Button.resolve(ui.style()).size;
+            let mut r = ui.selectable_label(cur == i, tagged(n, size, Color32::PLACEHOLDER, Color32::PLACEHOLDER));
             if let Some(t) = tips.get(i) { r = r.on_hover_text(*t); }
             if r.clicked() && cur != i {
                 setter.begin_set_parameter(p); setter.set_parameter(p, T::from_index(i)); setter.end_set_parameter(p);
@@ -260,17 +273,17 @@ pub fn draw(ui: &mut egui::Ui, p: &TimpaniParams, setter: &ParamSetter, banner: 
 
             // ---- global (top of the sketch)
             section(ui, "Playing");
-            ui.horizontal(|ui| { ui.label("Mallet"); choice(ui, &p.mallet, setter, &["Soft", "Medium", "Hard", "Wood"]); });
+            ui.horizontal(|ui| { ui.label("Mallet"); choice(ui, &p.mallet, setter, &["Soft|(C0)", "Medium|(D0)", "Hard|(E0)", "Wood|(F0)"]); });
             ui.add_space(4.0);
             // top-aligned: knobs with a two-line value or the switch under Distance must not push the others down
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 // seven knobs and the divider share the full width (owner: "左に寄っているので、もうちょっと均等に")
                 KNOB_CELL.with(|c| c.set(((ui.available_width() - 12.0 - 7.0 * 6.0) / 7.0).max(68.0)));
-                knob(ui, "Position", &p.position, setter, 44.0, None);
-                knob(ui, "Hand", &p.hand, setter, 44.0, None);
-                knob(ui, "Roll speed", &p.roll_speed, setter, 44.0, None);
-                knob(ui, "Roll dyn.", &p.roll_dyn, setter, 44.0, None);
+                knob(ui, "Position|CC20", &p.position, setter, 44.0, None);
+                knob(ui, "Hand|CC21", &p.hand, setter, 44.0, None);
+                knob(ui, "Roll speed|CC19", &p.roll_speed, setter, 44.0, None);
+                knob(ui, "Roll dyn.|CC11", &p.roll_dyn, setter, 44.0, None);
                 { let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 112.0), Sense::hover()); ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, Color32::from_rgb(90, 72, 50))); }
                 // the "lowers level" switch belongs to Distance: under its knob (owner 2026-11-27)
                 ui.vertical(|ui| {
@@ -376,23 +389,23 @@ pub fn draw(ui: &mut egui::Ui, p: &TimpaniParams, setter: &ParamSetter, banner: 
             ui.add_space(6.0);
             egui::CollapsingHeader::new("More settings").default_open(cfg!(test) && std::env::var("GUI_MORE").is_ok()).show(ui, |ui| {
                 ui.horizontal_top(|ui| {
-                    // spread like the top row, so no name wraps onto a second line (owner: Simple retune sat lower)
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    KNOB_CELL.with(|c| c.set(((ui.available_width() - 8.0 * 6.0) / 8.0).max(68.0)));
-                    knob(ui, "Pedal speed", &p.pedal_glide, setter, 36.0, None);
-                    knob(ui, "Simple retune", &p.simple_retune, setter, 36.0, None);
-                    knob(ui, "Cloth mute", &p.cloth, setter, 36.0, None);
-                    knob(ui, "Hand mute", &p.hand_mute, setter, 36.0, None);
-                    knob(ui, "Left hand", &p.left_strength, setter, 36.0, None);
-                    knob(ui, "Humanize", &p.humanize, setter, 36.0, None);
-                    knob(ui, "Accent range", &p.accent_range, setter, 36.0, None);
-                    knob(ui, "Roll key hold", &p.roll_threshold, setter, 36.0, None);
+                    // each cell as wide as its name, and the rest of the row shared out equally
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    const NAMES: [&str; 8] = ["Pedal speed", "Simple retune", "Cloth mute", "Hand mute|CC64", "Left hand", "Humanize", "Closing accent|CC26", "Roll key hold|C1"];
+                    let widths = NAMES.map(|n| ui.painter().layout_job(tagged(n, 11.5, Color32::WHITE, TAG)).size().x);
+                    let gap = ((ui.available_width() - widths.iter().sum::<f32>()) / 8.0).max(6.0);
+                    let cell = |i: usize| { KNOB_CELL.with(|c| c.set(widths[i] + gap)); NAMES[i] };
+                    knob(ui, cell(0), &p.pedal_glide, setter, 36.0, None);
+                    knob(ui, cell(1), &p.simple_retune, setter, 36.0, None);
+                    knob(ui, cell(2), &p.cloth, setter, 36.0, None);
+                    knob(ui, cell(3), &p.hand_mute, setter, 36.0, None);
+                    knob(ui, cell(4), &p.left_strength, setter, 36.0, None);
+                    knob(ui, cell(5), &p.humanize, setter, 36.0, None);
+                    knob(ui, cell(6), &p.accent_range, setter, 36.0, None);
+                    knob(ui, cell(7), &p.roll_threshold, setter, 36.0, None);
                     KNOB_CELL.with(|c| c.set(0.0));
                 });
             });
-            ui.add_space(6.0);
-            ui.label(RichText::new("Keyswitches: C0 Soft, D0 Medium, E0 Hard, F0 Wood, C1 Roll.").small().color(Color32::GRAY));
-            ui.label(RichText::new("MIDI CC: 11 Roll dyn., 19 Roll speed, 20 Position, 21 Hand, 26 Closing accent, 64 Damp (63 or below = hand on the head).").small().color(Color32::GRAY));
         }); });
     }
 }
@@ -479,7 +492,7 @@ mod tests {
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(WINDOW.0, WINDOW.1))), time: Some(t), ..Default::default() };
         let mut out = ctx.run_ui(input, |ui| { draw(ui, &p, &setter, None); }); out.textures_delta.clear();
         for cs in &out.shapes {
-            if let egui::Shape::Text(x) = &cs.shape { if x.galley.text() == "Hard" { at = Some(x.visual_bounding_rect().center()); } }
+            if let egui::Shape::Text(x) = &cs.shape { if x.galley.text() == "Hard(E0)" { at = Some(x.visual_bounding_rect().center()); } }
         }
         let at = at.expect("the Hard button");
         settle(&ctx, &mut g, &mut t, vec![egui::Event::PointerMoved(at)]);
