@@ -2,11 +2,11 @@
 // Build the PDF: typst compile docs/manual/manual_en.typ docs/manual/manual_en.pdf
 // Keep this file in step with manual.typ: change both in the same commit.
 
-#let version = "0.7.9"
-#let date = "29 November 2026"
+#let version = "0.7.15"
+#let date = "31 December 2026"
 
 #set document(title: "Physical Timpani User Manual", author: "Physical Timpani")
-#set text(lang: "en", font: ("Helvetica Neue", "Helvetica", "DejaVu Sans"), size: 10pt)
+#set text(lang: "en", font: ("Helvetica Neue", "Helvetica", "Liberation Sans", "DejaVu Sans"), size: 10pt)
 #set page(paper: "a4", margin: (x: 22mm, top: 22mm, bottom: 24mm),
   numbering: "1",
   footer: context {
@@ -186,7 +186,7 @@ For controls that exist both as a parameter and as a CC (Position, Hand, Roll sp
 )
 
 == More settings
-Opening "More settings" shows:
+Keyswitches and CC numbers are shown in small type next to the names of the buttons and knobs. Opening "More settings" shows:
 
 #table(columns: (auto, 1fr),
   [Control], [Function],
@@ -200,7 +200,6 @@ Opening "More settings" shows:
   [Roll key hold], [Below this velocity the roll keyswitch acts only while held (default 40)],
 )
 
-Keyswitches and CC numbers are shown in small type next to the names of the buttons and knobs.
 
 // ---------------------------------------------------------------- 5
 #pagebreak(weak: true)

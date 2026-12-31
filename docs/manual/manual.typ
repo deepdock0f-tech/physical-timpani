@@ -1,11 +1,11 @@
 // Physical Timpani ユーザーマニュアル（原稿）
 // PDF の作り方: typst compile docs/manual/manual.typ docs/manual/manual.pdf
 // （macOS では brew install typst で入る）
-// 記述は v0.7.9 のコード（plugin/src/lib.rs、plugin/src/gui.rs、src/instrument.rs、src/ensemble.rs）に合わせてある。
+// 記述は v0.7.15 のコード（plugin/src/lib.rs、plugin/src/gui.rs、src/instrument.rs、src/ensemble.rs）に合わせてある。
 // 操作仕様を変えたら、この文書も同じコミットで直すこと。
 
-#let version = "0.7.9"
-#let date = "2026年11月29日"
+#let version = "0.7.15"
+#let date = "2026年12月31日"
 
 #set document(title: "Physical Timpani ユーザーマニュアル", author: "Physical Timpani")
 #set text(lang: "ja", font: ("Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", (name: "DejaVu Sans", covers: "latin-in-cjk"), "IPAGothic"), size: 10pt)
@@ -191,7 +191,7 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
 )
 
 == More settings
-「More settings」を開くと、次の項目があります。
+「More settings」を開くと、次の項目があります。キースイッチと CC の番号は、ボタンとつまみの名前の横に小さく表示されています。
 
 #table(columns: (auto, 1fr),
   [項目], [内容],
@@ -205,7 +205,6 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
   [Roll key hold], [ロールのキースイッチで「押している間だけ」になるベロシティの上限（初期 40）],
 )
 
-キースイッチと CC の番号は、ボタンとつまみの名前の横に小さく表示されています。
 
 // ---------------------------------------------------------------- 5
 #pagebreak(weak: true)

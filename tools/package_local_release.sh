@@ -18,12 +18,15 @@ cargo xtask bundle phys_timpani --release
 
 SRC="target/bundled/Physical Timpani.vst3"
 BIN="$SRC/Contents/MacOS/Physical Timpani"
+# debug symbols keep the home folder in their paths; cargo's own strip can fail with only a warning
+strip -S "$BIN"
 codesign --force --deep -s - "$SRC"
 
 echo "== check for build paths and private words"
-bad=$(strings "$BIN" | grep -E "/Users/|$(whoami)" || true)
+# whole file, byte by byte: strings on macOS skips parts of a Mach-O file
+bad=$(LC_ALL=C grep -a -i -o -E ".{0,60}(/Users/|$(whoami)).{0,60}" "$BIN" || true)
 if [ -s "$PATTERNS" ]; then
-  bad+=$(strings "$BIN" | grep -i -E -f "$PATTERNS" || true)
+  bad+=$(LC_ALL=C grep -a -i -o -E -f "$PATTERNS" "$BIN" || true)
   bad+=$(grep -i -E -f "$PATTERNS" "$SRC/Contents/Info.plist" tools/install.command || true)
 else
   echo "warning: $PATTERNS not found; checked only /Users/ and your user name"
