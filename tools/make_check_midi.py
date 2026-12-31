@@ -12,7 +12,7 @@ import struct
 PPQ = 480
 BAR = 4 * PPQ
 # キースイッチ（CLAUDE.md の操作仕様）
-SOFT, MEDIUM, HARD, WOOD, ROLL = 24, 26, 28, 29, 31   # C1 D1 E1 F1 G1
+SOFT, MEDIUM, HARD, WOOD, ROLL = 12, 14, 16, 17, 24   # C0 D0 E0 F0 C1
 HIT = 48                                               # C3（Pedal モードでは鍵は音程に関係しない）
 CC_DYN, CC_SPEED, CC_POS, CC_HAND, CC_ACC = 11, 19, 20, 21, 26
 
@@ -65,7 +65,7 @@ for i, m in enumerate([SOFT, MEDIUM, HARD, WOOD]):
 ks(bar(9) - PPQ // 2, MEDIUM)  # Medium に戻す
 
 # --- 3. 押している間だけのロール（9〜12 小節）
-marker(bar(9), "3a momentary roll (G1 vel 30) with CC11 crescendo 40->110")
+marker(bar(9), "3a momentary roll (C1 vel 30) with CC11 crescendo 40->110")
 cc(bar(9) - PPQ // 4, CC_DYN, 40)
 ks(bar(9), ROLL, vel=30, length=2 * BAR)        # 9〜10 小節、ノートと同じ長さ -> 締めなし
 note(bar(9), HIT, 50, 2 * BAR - PPQ // 4)
@@ -79,7 +79,7 @@ note(bar(11), HIT, 70, 2 * BAR - PPQ // 2)       # ノートはまだ続く -> �
 cc(bar(13) - PPQ // 4, CC_ACC, 64)
 
 # --- 4. トグルのロールと速さ（13〜16 小節）
-marker(bar(13), "4 toggle roll (G1 vel 100) + CC19 speed 0->127; note ends first -> no closing hit")
+marker(bar(13), "4 toggle roll (C1 vel 100) + CC19 speed 0->127; note ends first -> no closing hit")
 cc(bar(13) - PPQ // 4, CC_DYN, 80)
 cc(bar(13) - PPQ // 4, CC_SPEED, 0)
 ks(bar(13), ROLL, vel=100)                        # 入

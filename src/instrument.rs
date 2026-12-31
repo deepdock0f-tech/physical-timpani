@@ -4,10 +4,10 @@
 //!   - Simple mode: the note number sets the pitch, then strikes.
 //!   - Keyswitches (below the strike range): mallets, roll (velocity < threshold = momentary, else toggle).
 //!   - Roll: one strike note = a roll of that length. First stroke = note velocity, later strokes =
-//!     dynamics CC (default CC11) read as velocity. Speed CC (default CC19: 0 = automatic, 1..127 = 6..24/s), otherwise automatic.
+//!     dynamics CC (CC11) read as velocity. Speed CC (default CC19: 0 = automatic, 1..127 = 6..24/s), otherwise automatic.
 //!     Releasing / toggling off the roll keyswitch during the note plays one final stroke whose
-//!     velocity is the dynamics CC plus an offset from the accent CC (default CC26, 64 = none).
-//!   - Strike position CC (default CC20), hand CC (default CC21: middle band = auto alternate).
+//!     velocity is the dynamics CC plus an offset from the accent CC (CC26, 64 = none).
+//!   - Strike position CC (CC20), hand CC (CC21: middle band = auto alternate).
 //! Never allocates in `process`.
 
 use crate::{Drum, MalletType, Strike};
