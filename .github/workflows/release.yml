@@ -39,8 +39,9 @@ jobs:
           (cd dist && ditto -c -k --keepParent "Physical Timpani" "Physical Timpani.zip")
           if strings "$PKG/Physical Timpani.vst3/Contents/MacOS/Physical Timpani" | grep -E '/Users/|/work/'; then
             echo "error: build paths left in the binary (shown above)"; exit 1; fi
-      - name: Release notes from CHANGELOG.md
+      - name: Release notes (English file if there is one, else CHANGELOG.md)
         run: |
+          if [ -s ".github/release_notes/$GITHUB_REF_NAME.md" ]; then cp ".github/release_notes/$GITHUB_REF_NAME.md" notes.md; exit 0; fi
           awk -v h="## $GITHUB_REF_NAME" 'index($0,h)==1{f=1;next} f&&/^## v/{exit} f' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
       - name: Create release

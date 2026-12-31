@@ -283,7 +283,7 @@ impl Instrument {
         let sp_factor = left * (1.0 + 0.08 * hz * self.rand());
         let v = vel.clamp(0.0, 1.0);
         let r = (position_to_r(self.pos) + if hand == 1 { 0.02 } else { 0.0 } + 0.02 * hz * self.rand()).clamp(0.02, 0.97);
-        let theta = if hand == 1 { -0.18 } else { 0.18 } + 0.05 * hz * self.rand();
+        let theta = if hand == 1 { if self.in_roll_stroke { THETA_LEFT_ROLL } else { THETA_LEFT } } else { THETA_RIGHT } + 0.05 * hz * self.rand();
         let mut mallet = self.mallet.mallet();
         if let (MalletSel::Medium, Some(rc)) = (self.mallet, self.medium_rc) { mallet.r_contact = rc; }
         if self.mallet == MalletSel::Medium { mallet.k_c *= self.medium_k; }
@@ -415,6 +415,14 @@ impl Instrument {
 pub const LEFT_MAX_DROP: f64 = 5.0 / 127.0; // (until v0.7.6; the left hand is now a share of the speed)
 /// The left hand's speed is this share lower at the default left_strength 0.92 (owner 2026-11-28)
 pub const LEFT_SPEED_SHARE: f64 = 0.05;
+/// Where the hands land, as an angle on the head (rad). Single strokes: almost the same spot (about 1 cm apart at r/a 0.75). Until v0.7.12
+/// the left was at −0.18 (11 cm away on the 32"), near the node of (2,1) as seen from the microphone, so its partials
+/// were up to 6 dB away from the right hand's.
+pub const THETA_RIGHT: f64 = 0.18;
+pub const THETA_LEFT: f64 = 0.14;
+/// In a roll the sticks stay apart: struck on one spot, each stroke meets the other's still moving patch, and the roll's
+/// part above 1 kHz rises by 2 to 7 dB.
+pub const THETA_LEFT_ROLL: f64 = -0.18;
 /// A stroke this long after the previous one starts again with the right hand (s)
 pub const HAND_RESET_S: f64 = 0.3;
 

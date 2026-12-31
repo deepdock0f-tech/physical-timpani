@@ -5,6 +5,14 @@ of each size's range."""
 import json
 d = json.load(open("analysis/size_tables.json")); S = d["sizes"]
 M, N = d["m_max"], d["n_max"]
+# 32": where the n-th eigenvalue was not (m, n) but a resonance of the kettle's air (its frequency is off by more than 1.5 %
+# from the head's own response), take the value of size_gamma_response.py. The other values stay as they are.
+R32 = json.load(open("analysis/size_gamma_32.json")); fixed = []
+for k, r in enumerate(S["32"]["rows"]):
+    for mn, v in r["modes"].items():
+        if mn in R32["f"] and abs(v[0] / R32["f"][mn][k] - 1) > 0.015:
+            fixed.append((round(r["f11"], 1), mn, round(v[1], 2), round(R32["gamma"][mn][k], 2))); v[1] = R32["gamma"][mn][k]
+print("32\" values replaced:", len(fixed), fixed)
 def mid(size): r = S[size]["rows"]; return r[len(r) // 2]
 def ratio(size, m): row = mid(size)["modes"]; return row[f"{m},1"][0] / row["1,1"][0]
 sizes = ["32", "29", "26", "23", "20"]

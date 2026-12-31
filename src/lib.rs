@@ -764,7 +764,7 @@ impl Drum {
             }
         }
         if d.p.patch_gain > 0.0 {
-            // the struck region: where the two hands land (r/a 0.75, θ = ±0.18), as one fixed patch of radius patch_r, so
+            // the struck region: around where the hands land (r/a 0.75, mean of θ = ±0.18), as one fixed patch of radius patch_r, so
             // that the radiating weights do not switch from stroke to stroke (a switch was a one-sample click in rolls)
             for i in 0..nm {
                 let w2 = 0.5 * (d.phi(i, 0.75, 0.18) + d.phi(i, 0.75, -0.18));
