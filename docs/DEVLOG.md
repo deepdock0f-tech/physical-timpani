@@ -112,7 +112,7 @@
 - 持ち主「プラグインの開発者名、physical timpaniになってたんだけど、これ、deepdockにできないの？」→ VENDOR を「deepdock」に。VST3 のクラス ID は変えていないので、今のプロジェクトはそのまま読み込める見込み（推測）
 
 ## 2026-12-16 配布する VST3 からビルドの場所を消す（音・コードは変えていない）
-- 非公開リポジトリの v0.7.10 の zip を調べたら、バイナリに `/Users/runner/work/pm_timpani/…/libphys_timpani.dylib` が残っていた（dylib の install name。`--remap-path-prefix` では消えない）。手元でビルドすると同じ所に持ち主のユーザー名が入る
+- 非公開リポジトリの v0.7.10 の zip を調べたら、バイナリに `/Users/runner/work/…/libphys_timpani.dylib` が残っていた（dylib の install name。`--remap-path-prefix` では消えない）。手元でビルドすると同じ所に持ち主のユーザー名が入る
 - plugin/build.rs で install name を `@rpath/phys_timpani.dylib` に固定。release.yml の検査を、`/Users/` か `/work/` が残っていたら止めるように（前は警告だけで、実際には見逃していた）
 - 公開リポジトリの最初の release は、GitHub の Mac のランナー不足で始まらずに失敗（バイナリは作られていない）
 
