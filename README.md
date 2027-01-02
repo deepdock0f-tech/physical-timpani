@@ -25,6 +25,12 @@ with a small tip on [BOOTH](https://deepdock.booth.pm/items/9258507).
 - Distance (1–10 m) changes the sound physically (near field to far field, air absorption,
   early reflections), not with an EQ.
 
+## Demo: Nielsen, Symphony No. 4 "The Inextinguishable" – timpani duel
+
+https://github.com/user-attachments/assets/93791e66-c264-476d-9b0b-2b55c05c9aca
+
+Both timpani parts are played by Physical Timpani (no samples, no processing other than reverb).
+
 ## Requirements
 
 | | |
